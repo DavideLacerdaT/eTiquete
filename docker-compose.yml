@@ -112,6 +112,14 @@ services:
       <<: *dependencies
       SERVICE_NAME: orders
       MOCK_BASE_URL: http://mock-hub:3090
+      ORDERS_DATABASE_URL: ${ORDERS_DATABASE_URL:-}
+      ORDERS_SEED_DEMO: ${ORDERS_SEED_DEMO:-false}
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-etiquete}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports: ['127.0.0.1:3014:3014']
 
   payments:

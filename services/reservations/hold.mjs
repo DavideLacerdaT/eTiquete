@@ -1,0 +1,175 @@
+import { canonical, fail, requireValue, uuid, validateItems } from '../../shared/contracts.js';
+import { created } from '../../mocks/core.js';
+import { transaction } from '../shared/pg.mjs';
+import { expire, readReservation } from './repository.mjs';
+
+const selectIdempotency = `SELECT fingerprint, response FROM reservation_idempotency
+       WHERE operation = 'hold' AND idempotency_key = $1`;
+
+function validateHold(body, context) {
+  validateItems(body.items);
+
+  requireValue(
+    typeof body.username === 'string' &&
+      body.username.trim().length >= 2 &&
+      body.username.length <= 80,
+    'Informe seu nome de usuário (2–80 caracteres).',
+  );
+
+  const ttl = body.expiresInSeconds ?? 600;
+
+  requireValue(
+    Number.isInteger(ttl) && ttl > 0 && ttl <= 600,
+    'O prazo deve ser de 1 a 600 segundos.',
+  );
+
+  requireValue(
+    typeof context.idempotencyKey === 'string' && context.idempotencyKey.length > 0,
+    'Idempotency-Key é obrigatório.',
+  );
+
+  return { ttl, fingerprint: canonical(body) };
+}
+
+function replayStored(stored, fingerprint) {
+  if (stored.fingerprint !== fingerprint) {
+    fail(409, 'IDEMPOTENCY_KEY_REUSED', 'Esta chave já foi usada com outro conteúdo.');
+  }
+
+  return created(stored.response);
+}
+
+async function checkAdmission(deps, body, context) {
+  if (context.internalCommand) {
+    return;
+  }
+
+  if (!context.admissionToken) {
+    fail(403, 'ADMISSION_REQUIRED', 'A admissão é obrigatória.');
+  }
+
+  const admission = (
+    await deps.request(
+      'admissions',
+      'POST',
+      '/admissions/validate',
+      { token: context.admissionToken },
+      context,
+    )
+  ).body;
+
+  requireValue(
+    body.items.some((item) => item.sessionId === admission.sessionId),
+    'A admissão deve corresponder a uma sessão da compra.',
+  );
+}
+
+// Trava os assentos em ordem estável (evita deadlock) e falha se algum não estiver livre.
+async function lockSeats(client, body, context) {
+  const requested = body.items.flatMap((item) =>
+    item.seatIds.map((seatId) => ({ sessionId: item.sessionId, seatId })),
+  );
+
+  requested.sort((a, b) =>
+    `${a.sessionId}:${a.seatId}`.localeCompare(`${b.sessionId}:${b.seatId}`),
+  );
+
+  const selected = [];
+
+  for (const seat of requested) {
+    const { rows } = await client.query(
+      `SELECT price_cents, status FROM seats
+       WHERE session_id = $1 AND seat_id = $2 FOR UPDATE`,
+      [seat.sessionId, seat.seatId],
+    );
+
+    if (!rows.length || rows[0].status !== 'AVAILABLE' || context.scenario === 'seat-conflict') {
+      fail(
+        409,
+        'SEAT_UNAVAILABLE',
+        'Um dos assentos acabou de ser reservado. Escolha outro lugar.',
+      );
+    }
+
+    selected.push({ ...seat, priceCents: rows[0].price_cents });
+  }
+
+  return selected;
+}
+
+async function insertHold(client, { body, context, ttl, selected }) {
+  const reservationId = context.commandReservationId || uuid();
+
+  const expiresInSeconds = ['reservation-expired', 'late-payment'].includes(context.scenario)
+    ? 5
+    : ttl;
+
+  await client.query(
+    `INSERT INTO reservations
+     (reservation_id, username, items, status, amount_cents, expires_at)
+     VALUES ($1, $2, $3::jsonb, 'HELD', $4, now() + $5::integer * interval '1 second')`,
+    [
+      reservationId,
+      body.username.trim(),
+      JSON.stringify(body.items),
+      selected.reduce((sum, seat) => sum + seat.priceCents, 0),
+      expiresInSeconds,
+    ],
+  );
+
+  for (const seat of selected) {
+    await client.query(
+      `INSERT INTO reservation_seats (reservation_id, session_id, seat_id, price_cents)
+       VALUES ($1, $2, $3, $4)`,
+      [reservationId, seat.sessionId, seat.seatId, seat.priceCents],
+    );
+
+    await client.query(
+      `UPDATE seats SET status = 'HELD', reservation_id = $3
+       WHERE session_id = $1 AND seat_id = $2`,
+      [seat.sessionId, seat.seatId, reservationId],
+    );
+  }
+
+  return reservationId;
+}
+
+export function createHold(pool, deps) {
+  return async function hold(body, context) {
+    const { ttl, fingerprint } = validateHold(body, context);
+
+    const previous = await pool.query(selectIdempotency, [context.idempotencyKey]);
+
+    if (previous.rows.length) {
+      return replayStored(previous.rows[0], fingerprint);
+    }
+
+    await checkAdmission(deps, body, context);
+
+    return transaction(pool, async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [context.idempotencyKey]);
+
+      const stored = await client.query(selectIdempotency, [context.idempotencyKey]);
+
+      if (stored.rows.length) {
+        return replayStored(stored.rows[0], fingerprint);
+      }
+
+      await expire(client);
+
+      const selected = await lockSeats(client, body, context);
+
+      const reservationId = await insertHold(client, { body, context, ttl, selected });
+
+      const record = await readReservation(client, reservationId);
+
+      await client.query(
+        `INSERT INTO reservation_idempotency (operation, idempotency_key, fingerprint, response)
+         VALUES ('hold', $1, $2, $3::jsonb)`,
+        [context.idempotencyKey, fingerprint, JSON.stringify(record)],
+      );
+
+      return created(record);
+    });
+  };
+}

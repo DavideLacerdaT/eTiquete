@@ -49,6 +49,12 @@ if (name === 'reservations' && config.dependencies.reservations.mode === 'live')
   persistent = await openPostgresReservations(process.env, config.timeoutMs, deps);
 }
 
+if (name === 'orders' && config.dependencies.orders.mode === 'live') {
+  const { openPostgresOrders } = await import('./orders/postgres.mjs');
+
+  persistent = await openPostgresOrders(process.env, config.timeoutMs, deps);
+}
+
 const handler = persistent?.handler ?? factories[name]({ deps });
 
 if (process.env.MESSAGING_MODE === 'kafka') {

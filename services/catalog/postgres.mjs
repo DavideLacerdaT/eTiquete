@@ -1,6 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import pg from 'pg';
 import { createCatalogHandler } from '../../shared/catalog.js';
+import { openDatabase } from '../shared/pg.mjs';
 
 const readCatalog = `
   WITH selected_events AS (
@@ -64,39 +63,15 @@ async function seedCatalog(client) {
 }
 
 export async function openPostgresCatalog(env, timeoutMs) {
-  const pool = new pg.Pool({
+  const pool = await openDatabase({
+    label: 'Catalog',
     connectionString: env.CATALOG_DATABASE_URL,
     database: 'catalog',
-    connectionTimeoutMillis: timeoutMs,
-    statement_timeout: timeoutMs,
+    timeoutMs,
+    lockId: 3011,
+    schemaUrl: new URL('./schema.sql', import.meta.url),
+    seed: env.CATALOG_SEED_DEMO === 'true' ? seedCatalog : null,
   });
-
-  pool.on('error', (error) => console.error('Catalog PostgreSQL:', error.message));
-
-  try {
-    const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
-    const client = await pool.connect();
-
-    try {
-      await client.query('BEGIN');
-      await client.query('SELECT pg_advisory_xact_lock(3011)');
-      await client.query(schema);
-
-      if (env.CATALOG_SEED_DEMO === 'true') {
-        await seedCatalog(client);
-      }
-
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  } catch (error) {
-    await pool.end();
-    throw error;
-  }
 
   const handler = createCatalogHandler(async (_context, [resource, id]) => {
     const eventId = resource === 'events' ? id : null;

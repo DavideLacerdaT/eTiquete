@@ -1,6 +1,6 @@
 # Desenvolvimento independente e integração
 
-Esta base implementa o frontend React, **simuladores de desenvolvimento** para os seis domínios e o Gateway. Catálogo e Reservas também têm armazenamento PostgreSQL em modo live. Ainda faltam garantias de produção para a compra distribuída. O backend anterior continua disponível em `/api/`; os contratos novos usam `/api/v1`.
+Esta base implementa o frontend React, **simuladores de desenvolvimento** para os seis domínios e o Gateway. Catálogo, Reservas e Pedidos também têm armazenamento PostgreSQL em modo live. Ainda faltam garantias de produção para a compra distribuída. O backend anterior continua disponível em `/api/`; os contratos novos usam `/api/v1`.
 
 ## Início rápido
 
@@ -51,6 +51,7 @@ Copie `.env.example` para `.env` e ajuste. Vite lê variáveis `VITE_*` na pasta
 | `shared/dependencies.js` | Adaptador mock/HTTP/Kafka por dependência |
 | `services/server.mjs` | Processo independente de um domínio |
 | `services/reservations/` | Esquema e adaptador PostgreSQL do inventário e das reservas |
+| `services/orders/` | Esquema e adaptador PostgreSQL do pedido e da SAGA |
 | `services/gateway/server.mjs` | Entrada única e roteamento da API |
 | `services/kafka.mjs` | Transporte real de comandos/resultados para desenvolvimento |
 | `scripts/mock-hub.mjs` | Rede compartilhada de mocks para vários processos |
@@ -112,7 +113,7 @@ O primeiro comando formata o código; o segundo apenas verifica. Dependências, 
 | `KAFKA_BROKERS` | Lista separada por vírgulas |
 | `SERVICE_NAME`, `PORT`, `HOST` | Domínio e bind do processo |
 
-“Live” significa **comunicação real com o endpoint/broker configurado**. Catálogo e Reservas usam PostgreSQL exclusivo quando seus próprios modos são `live`; os demais processos ainda são simuladores em memória. Erro real retorna `503 DEPENDENCY_UNAVAILABLE`; nunca há fallback para um sucesso fictício.
+“Live” significa **comunicação real com o endpoint/broker configurado**. Catálogo, Reservas e Pedidos usam PostgreSQL exclusivo quando seus próprios modos são `live`; os demais processos ainda são simuladores em memória. Erro real retorna `503 DEPENDENCY_UNAVAILABLE`; nunca há fallback para um sucesso fictício.
 
 ### Um serviço por vez
 
@@ -193,6 +194,16 @@ A carga de demonstração insere somente registros ausentes, sem sobrescrever da
 O inventário tem chave `(session_id, seat_id)`, preço em centavos e estados `AVAILABLE`, `HELD` e `SOLD`. A reserva guarda `HELD`, `CONFIRMED`, `RELEASED` ou `EXPIRED`, seus itens, prazo e vínculo opcional com o pedido. Aquisição bloqueia as linhas de assento em ordem estável e grava todos os itens na mesma transação; conflito aborta a compra inteira. Expiração é reconciliada dentro das consultas e comandos, com `expires_at` do PostgreSQL como fonte de verdade. Chave HTTP e resposta de criação são persistidas para repetição idempotente. Cancelar uma reserva confirmada marca `cancelledAt` e mantém os assentos vendidos.
 
 Esta etapa implementa a modelagem e as transições locais. Publicação transacional via Outbox, Inbox para mensagens, expiração em segundo plano, autenticação e recuperação após falhas da SAGA ainda não estão implementadas; o serviço não deve ser tratado como pronto para produção. O teste de concorrência no PostgreSQL usa `RESERVATIONS_TEST_DATABASE_URL` e é ignorado quando não há banco de teste configurado.
+
+#### Pedidos com PostgreSQL
+
+`ORDERS_MODE=live` no processo de Pedidos ativa `services/orders/postgres.mjs` e aplica `services/orders/schema.sql` ao banco exclusivo `orders`. Defina `ORDERS_SEED_DEMO=true` para inserir os pedidos de demonstração somente onde o `order_id` ainda não existe. `ORDERS_DATABASE_URL` permite apontar para outro banco. O perfil de integração já ativa o modo live e a carga de demonstração.
+
+O pedido guarda `order.status` e `saga.status` em colunas distintas, com `saga_id` igual a `order_id`. A timeline registra cada status persistido. A criação exige admissão, reserva `HELD` vigente e os mesmos usuário e itens; o valor vem da reserva. A chave HTTP e a resposta `202` ficam gravadas para repetição idempotente. Cada transição faz `UPDATE` condicionado ao status atual; conflito responde `409 INVALID_STATE_TRANSITION`. `CONFIRMED` só existe com SAGA `COMPLETED`, pagamento e `confirmed_at`. `COMPENSATED` só acompanha `CANCELLED`. `REFUND_PENDING` só acompanha `COMPENSATING` ou `MANUAL_INTERVENTION`.
+
+A SAGA continua chamando cobrança, confirmação, liberação, estorno e notificação pelos adaptadores já existentes. Uma queda no meio do fluxo conserva o último estado commitado e não retoma a compra. Outbox, Inbox, retry/DLQ e recuperação após reinício ficam para as etapas seguintes. O teste de PostgreSQL usa `ORDERS_TEST_DATABASE_URL` e é ignorado quando não há banco de teste configurado.
+
+Os adaptadores PostgreSQL são fachadas sobre módulos menores (repositório, estados, comandos e SAGA); services/shared/pg.mjs concentra a transação e a abertura do banco usadas pelos três serviços. A estrutura está em [services/README.md](../services/README.md). O backend anterior (ackend/) também foi dividido em módulos (state, eservas, pagamentos, otas) sem mudar rotas nem respostas; o Dockerfile copia todos os arquivos *.js.
 
 ## Cenários
 
