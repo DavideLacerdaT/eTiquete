@@ -359,6 +359,11 @@ const commands = [
       data: { amountCents: 8000 },
     },
   ],
+  ...payments.map(({ orderId, reservationId, amountCents, currency, method }) => [
+    'payment.charge',
+    'payments',
+    { orderId, reservationId, amountCents, currency, method },
+  ]),
 ].map(([messageType, service, payload], index) => ({
   topic: `etiquete.${service}.commands`,
   key: payload.orderId || payload.reservationId,
@@ -375,6 +380,24 @@ const commands = [
     payload,
   },
 }));
+
+const financialCauses = {
+  'payment.succeeded': 'payment.charge',
+  'payment.failed': 'payment.charge',
+  'payment.refunded': 'payment.refund',
+  'notification.sent': 'notification.send',
+  'notification.failed': 'notification.send',
+};
+
+function exampleCause(service, messageType, aggregateId) {
+  const command = commands.find((entry) => {
+    if (financialCauses[messageType]) {
+      return entry.value.messageType === financialCauses[messageType] && entry.key === aggregateId;
+    }
+    return entry.topic === `etiquete.${service}.commands`;
+  });
+  return command?.value.messageId || null;
+}
 
 const eventExamples = [
   [
@@ -439,9 +462,7 @@ const eventExamples = [
     occurredAt: '2026-11-19T15:00:00Z',
     producer: `${service}-service`,
     correlationId: id(9, 1),
-    causationId:
-      commands.find((command) => command.topic === `etiquete.${service}.commands`)?.value
-        .messageId || null,
+    causationId: exampleCause(service, messageType, aggregateId),
     aggregateType: messageType.startsWith('reservation.') ? 'Reservation' : 'Order',
     aggregateId,
     payload,

@@ -129,6 +129,14 @@ services:
       <<: *dependencies
       SERVICE_NAME: payments
       MOCK_BASE_URL: http://mock-hub:3090
+      PAYMENTS_DATABASE_URL: ${PAYMENTS_DATABASE_URL:-}
+      PAYMENTS_SEED_DEMO: ${PAYMENTS_SEED_DEMO:-false}
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-etiquete}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports: ['127.0.0.1:3015:3015']
 
   notifications:
@@ -138,6 +146,14 @@ services:
       <<: *dependencies
       SERVICE_NAME: notifications
       MOCK_BASE_URL: http://mock-hub:3090
+      NOTIFICATIONS_DATABASE_URL: ${NOTIFICATIONS_DATABASE_URL:-}
+      NOTIFICATIONS_SEED_DEMO: ${NOTIFICATIONS_SEED_DEMO:-false}
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-etiquete}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports: ['127.0.0.1:3016:3016']
 
   backend:

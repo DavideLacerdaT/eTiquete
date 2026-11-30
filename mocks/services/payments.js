@@ -1,5 +1,6 @@
+import { validateCharge, validateRefund } from '../../shared/payment-contract.js';
 import { payments } from '../fixtures.js';
-import { canonical, fail, isUuid, notFound, requireValue, uuid } from '../../shared/contracts.js';
+import { canonical, fail, notFound, requireValue, uuid } from '../../shared/contracts.js';
 import { accepted, createStore, idempotency, ok, taskRunner, wait } from '../core.js';
 
 export function createPayments({ delay = 600 }) {
@@ -14,15 +15,7 @@ export function createPayments({ delay = 600 }) {
   const refunds = new Map();
 
   async function charge(body, context) {
-    requireValue(
-      isUuid(body.orderId) &&
-        isUuid(body.reservationId) &&
-        Number.isSafeInteger(body.amountCents) &&
-        body.amountCents > 0 &&
-        body.currency === 'BRL' &&
-        body.method === 'SIMULATED',
-      'Pagamento inválido.',
-    );
+    validateCharge(body);
 
     const previous = charges.get(body.orderId);
 
@@ -121,6 +114,11 @@ export function createPayments({ delay = 600 }) {
       }
 
       if (type === 'payment.refund') {
+        validateRefund(payload);
+        const payment = store.get(payload.paymentId);
+        if (payment.orderId !== payload.orderId) {
+          fail(409, 'INVALID_STATE_TRANSITION', 'O pagamento pertence a outro pedido.');
+        }
         return refund(payload.paymentId, context);
       }
 
@@ -171,6 +169,11 @@ export function createPayments({ delay = 600 }) {
 
       if (method === 'POST' && parts[2] === 'refund' && parts.length === 3) {
         return once(`refund:${parts[1]}`, body, context, async () => {
+          requireValue(
+            typeof body.reason === 'string' && body.reason.trim(),
+            'Informe o motivo do estorno.',
+          );
+
           const record = store.get(parts[1]);
 
           if (!['SUCCEEDED', 'REFUND_PENDING', 'REFUNDED'].includes(record.status)) {

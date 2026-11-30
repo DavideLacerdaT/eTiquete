@@ -20,12 +20,22 @@ export async function createKafkaTransport({ name, handler, brokers, timeoutMs =
 
   const consumer = kafka.consumer({ groupId: `${name}-development`, allowAutoTopicCreation: true });
 
+  const topics = [...services.map((s) => `etiquete.${s}.events`), `etiquete.${name}.commands`];
+  const admin = kafka.admin();
+
+  await admin.connect();
+  try {
+    await admin.createTopics({ topics: topics.map((topic) => ({ topic })) });
+  } finally {
+    await admin.disconnect();
+  }
+
   await producer.connect();
 
   await consumer.connect();
 
   await consumer.subscribe({
-    topics: [...services.map((s) => `etiquete.${s}.events`), `etiquete.${name}.commands`],
+    topics,
     fromBeginning: false,
   });
 
@@ -145,6 +155,7 @@ export async function createKafkaTransport({ name, handler, brokers, timeoutMs =
   });
 
   return {
+    publish,
     async command(service, type, payload, context) {
       const message = envelope(
         type,

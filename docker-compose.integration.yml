@@ -1,4 +1,4 @@
-# Usa Catalog, Reservas e Pedidos com PostgreSQL e os demais serviços com HTTP e Kafka reais.
+# Usa Catálogo, Reservas, Pedidos, Pagamentos e Notificações com PostgreSQL e os demais serviços com HTTP e Kafka reais.
 # docker compose --profile microservices -f docker-compose.yml -f docker-compose.integration.yml up --build
 x-live: &live
   DATA_MODE: live
@@ -42,8 +42,12 @@ services:
       ORDERS_SEED_DEMO: ${ORDERS_SEED_DEMO:-true}
     depends_on: *ready
   payments:
-    environment: *live
+    environment:
+      <<: *live
+      PAYMENTS_SEED_DEMO: ${PAYMENTS_SEED_DEMO:-true}
     depends_on: *ready
   notifications:
-    environment: *live
+    environment:
+      <<: *live
+      NOTIFICATIONS_SEED_DEMO: ${NOTIFICATIONS_SEED_DEMO:-true}
     depends_on: *ready

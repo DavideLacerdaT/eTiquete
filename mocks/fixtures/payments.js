@@ -20,5 +20,6 @@ export const payments = [
     method: 'SIMULATED',
     status: 'FAILED',
     failureCode: 'PAYMENT_DECLINED',
+    failedAt: '2026-11-17T17:00:30Z',
   },
 ];

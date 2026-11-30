@@ -1,4 +1,5 @@
 import { fail } from '../../shared/contracts.js';
+import { createPaymentResultHandler } from './payment-results.mjs';
 import { readOrder } from './repository.mjs';
 import { createTransition, markManual } from './transitions.mjs';
 
@@ -17,14 +18,18 @@ async function runSteps(steps, run) {
   return undefined;
 }
 
-export function createSaga({ pool, deps }) {
-  const transition = createTransition(pool);
+export function createSaga({ pool, deps, publishOrderEvents, notifyByEvent }) {
+  const transition = createTransition(pool, publishOrderEvents);
 
   const readById = (orderId) => readOrder(pool, orderId);
 
   const send = (service, type, payload, run) => deps.command(service, type, payload, run.context);
 
   async function notify(orderId, context) {
+    if (notifyByEvent) {
+      return;
+    }
+
     const order = await readById(orderId);
 
     let template = 'ORDER_CANCELLED';
@@ -261,5 +266,9 @@ export function createSaga({ pool, deps }) {
     }
   }
 
-  return { runSaga, runCancellation };
+  return {
+    runSaga,
+    runCancellation,
+    handlePaymentResult: createPaymentResultHandler({ pool, deps, transition, notify }),
+  };
 }

@@ -1,5 +1,6 @@
 import {
   canonical,
+  envelope,
   fail,
   isUuid,
   requireValue,
@@ -15,6 +16,8 @@ import {
   replay,
   storeIdempotency,
 } from './repository.mjs';
+import { enqueue } from '../shared/messages.mjs';
+import { applyTransition } from './transitions.mjs';
 import { assertTransition } from './states.mjs';
 
 function requireIdempotencyKey(context) {
@@ -200,7 +203,7 @@ async function requestCancellation(client, { orderId, body, context, operation, 
 
 // Comandos de escrita do serviço de Pedidos. A SAGA começa em segundo plano (`tasks`)
 // depois que a transação do pedido foi confirmada.
-export function createCommands({ pool, deps, saga, tasks }) {
+export function createCommands({ pool, deps, saga, tasks, paymentsByEvent }) {
   async function createOrder(body, context) {
     requireIdempotencyKey(context);
 
@@ -222,9 +225,43 @@ export function createCommands({ pool, deps, saga, tasks }) {
     let created;
 
     try {
-      created = await transaction(pool, (client) =>
-        insertOrder(client, { body, context, reservation, fingerprint }),
-      );
+      created = await transaction(pool, async (client) => {
+        const outcome = await insertOrder(client, { body, context, reservation, fingerprint });
+        if (outcome.startId && paymentsByEvent) {
+          const order = outcome.response.body;
+          const created = envelope(
+            'order.created',
+            'orders-service',
+            order.orderId,
+            {
+              orderId: order.orderId,
+              username: order.username,
+              items: order.items,
+              amountCents: order.amountCents,
+            },
+            context,
+          );
+          await enqueue(client, 'etiquete.orders.events', created);
+          await applyTransition(client, order.orderId, 'PENDING', 'RESERVED', 'RUNNING');
+          const command = envelope(
+            'payment.charge',
+            'orders-service',
+            order.orderId,
+            {
+              orderId: order.orderId,
+              reservationId: order.reservationId,
+              amountCents: order.amountCents,
+              currency: 'BRL',
+              method: 'SIMULATED',
+            },
+            { ...context, messageId: created.messageId },
+          );
+          await applyTransition(client, order.orderId, 'RESERVED', 'PAYMENT_PENDING', 'RUNNING', {
+            command,
+          });
+        }
+        return outcome;
+      });
     } catch (error) {
       if (error?.code === '23505' && error.constraint === 'orders_reservation_unique') {
         fail(409, 'INVALID_STATE_TRANSITION', 'Esta reserva já está vinculada a um pedido.');
@@ -233,7 +270,7 @@ export function createCommands({ pool, deps, saga, tasks }) {
       throw error;
     }
 
-    if (created.startId) {
+    if (created.startId && !paymentsByEvent) {
       tasks.run(() => saga.runSaga(created.startId, context));
     }
 
@@ -260,11 +297,28 @@ export function createCommands({ pool, deps, saga, tasks }) {
       return repeated;
     }
 
-    const outcome = await transaction(pool, (client) =>
-      requestCancellation(client, { orderId, body, context, operation, fingerprint }),
-    );
+    const outcome = await transaction(pool, async (client) => {
+      const result = await requestCancellation(client, {
+        orderId,
+        body,
+        context,
+        operation,
+        fingerprint,
+      });
+      if (result.start && paymentsByEvent) {
+        const command = envelope(
+          'payment.refund',
+          'orders-service',
+          orderId,
+          { orderId, paymentId: result.response.body.paymentId, reason: body.reason },
+          context,
+        );
+        await enqueue(client, 'etiquete.payments.commands', command);
+      }
+      return result;
+    });
 
-    if (outcome.start) {
+    if (outcome.start && !paymentsByEvent) {
       tasks.run(() => saga.runCancellation(orderId, context, body.reason));
     }
 

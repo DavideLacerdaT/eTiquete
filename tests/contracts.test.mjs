@@ -670,9 +670,14 @@ test('pagamento HTTP deduplica por chave de negócio e estorno também é idempo
 
   await domain.settled();
 
+  const refund = {
+    orderId: body.orderId,
+    paymentId: first.body.paymentId,
+    reason: 'CUSTOMER_REQUEST',
+  };
   const refunds = await Promise.all([
-    domain.command('payment.refund', { paymentId: first.body.paymentId }, ctx()),
-    domain.command('payment.refund', { paymentId: first.body.paymentId }, ctx()),
+    domain.command('payment.refund', refund, ctx()),
+    domain.command('payment.refund', refund, ctx()),
   ]);
 
   assert.equal(refunds[0].refundId, refunds[1].refundId);
@@ -725,6 +730,33 @@ test('coleções estáticas cobrem os sete serviços com exemplos HTTP e IDs est
       assert.ok(example.request.path.startsWith('/api/v1'));
 
       assert.ok(example.response.status >= 200 && example.response.status < 300);
+    }
+  }
+});
+
+test('eventos financeiros e confirmações referenciam o comando do mesmo pedido nas coleções estáticas', async () => {
+  const examples = JSON.parse(
+    await readFile(new URL('../mocks/contracts/messages.json', import.meta.url), 'utf8'),
+  );
+  const causes = {
+    'payment.succeeded': 'payment.charge',
+    'payment.failed': 'payment.charge',
+    'payment.refunded': 'payment.refund',
+    'notification.sent': 'notification.send',
+    'notification.failed': 'notification.send',
+  };
+
+  for (const { value, key } of examples.events.filter(({ value }) =>
+    Object.hasOwn(causes, value.messageType),
+  )) {
+    const source = examples.commands.find(
+      ({ value: command }) => command.messageId === value.causationId,
+    );
+    assert.equal(source.value.messageType, causes[value.messageType]);
+    assert.equal(source.key, key);
+    assert.equal(value.aggregateType, 'Order');
+    if (value.messageType === 'payment.failed') {
+      assert.ok(Number.isFinite(Date.parse(value.payload.failedAt)));
     }
   }
 });

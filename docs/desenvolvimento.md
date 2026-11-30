@@ -113,7 +113,7 @@ O primeiro comando formata o código; o segundo apenas verifica. Dependências, 
 | `KAFKA_BROKERS` | Lista separada por vírgulas |
 | `SERVICE_NAME`, `PORT`, `HOST` | Domínio e bind do processo |
 
-“Live” significa **comunicação real com o endpoint/broker configurado**. Catálogo, Reservas e Pedidos usam PostgreSQL exclusivo quando seus próprios modos são `live`; os demais processos ainda são simuladores em memória. Erro real retorna `503 DEPENDENCY_UNAVAILABLE`; nunca há fallback para um sucesso fictício.
+“Live” significa **comunicação real com o endpoint/broker configurado**. Catálogo, Reservas, Pedidos, Pagamentos e Notificações usam PostgreSQL exclusivo quando seus próprios modos são `live`. Admissão usa o simulador em memória. Erro real retorna `503 DEPENDENCY_UNAVAILABLE`; nunca há fallback para um sucesso fictício.
 
 ### Um serviço por vez
 
@@ -201,9 +201,19 @@ Esta etapa implementa a modelagem e as transições locais. Publicação transac
 
 O pedido guarda `order.status` e `saga.status` em colunas distintas, com `saga_id` igual a `order_id`. A timeline registra cada status persistido. A criação exige admissão, reserva `HELD` vigente e os mesmos usuário e itens; o valor vem da reserva. A chave HTTP e a resposta `202` ficam gravadas para repetição idempotente. Cada transição faz `UPDATE` condicionado ao status atual; conflito responde `409 INVALID_STATE_TRANSITION`. `CONFIRMED` só existe com SAGA `COMPLETED`, pagamento e `confirmed_at`. `COMPENSATED` só acompanha `CANCELLED`. `REFUND_PENDING` só acompanha `COMPENSATING` ou `MANUAL_INTERVENTION`.
 
-A SAGA continua chamando cobrança, confirmação, liberação, estorno e notificação pelos adaptadores já existentes. Uma queda no meio do fluxo conserva o último estado commitado e não retoma a compra. Outbox, Inbox, retry/DLQ e recuperação após reinício ficam para as etapas seguintes. O teste de PostgreSQL usa `ORDERS_TEST_DATABASE_URL` e é ignorado quando não há banco de teste configurado.
+Com Pagamentos live e Kafka, Pedidos registra a cobrança na Outbox junto com o estado inicial da SAGA. O cancelamento enfileira o estorno na transação que grava REFUND_PENDING. O grupo orders-saga processa os resultados financeiros com Inbox, inclusive quando chegam após reinício. No modo Kafka, as transições para CONFIRMED e CANCELLED registram seus eventos na Outbox da mesma transação. A recuperação integral da SAGA de Pedidos continua pendente. O teste de PostgreSQL usa `ORDERS_TEST_DATABASE_URL` e é ignorado quando não há banco de teste configurado.
 
-Os adaptadores PostgreSQL são fachadas sobre módulos menores (repositório, estados, comandos e SAGA); services/shared/pg.mjs concentra a transação e a abertura do banco usadas pelos três serviços. A estrutura está em [services/README.md](../services/README.md). O backend anterior (ackend/) também foi dividido em módulos (state, eservas, pagamentos, otas) sem mudar rotas nem respostas; o Dockerfile copia todos os arquivos *.js.
+Os adaptadores PostgreSQL compartilham a abertura do banco e a transação em `services/shared/pg.mjs`. A organização dos módulos está em [services/README.md](../services/README.md). O backend anterior (`backend/`) mantém os módulos de estado, reservas, pagamentos e rotas, copiados por seu Dockerfile.
+
+#### Pagamentos e Notificações com PostgreSQL
+
+`PAYMENTS_MODE=live` e `NOTIFICATIONS_MODE=live` ativam os bancos exclusivos `payment` e `notification`. As conexões podem ser informadas por `PAYMENTS_DATABASE_URL` e `NOTIFICATIONS_DATABASE_URL`. O perfil de integração ativa Kafka. As opções `PAYMENTS_SEED_DEMO` e `NOTIFICATIONS_SEED_DEMO` inserem somente dados ausentes.
+
+Pagamentos guarda a resposta HTTP idempotente e o comando aceito na mesma transação. O consumidor conclui a cobrança ou o estorno, registra a Inbox e grava o evento de resultado na Outbox. O publicador retoma mensagens pendentes na inicialização. Notificações registra a entrega na aplicação por pedido e modelo. Para os eventos mínimos de confirmação e cancelamento, consulta o destinatário em Pedidos via HTTP. O comando `notification.send` do protótipo inclui o destinatário em `username`. O filtro `username` da conta de demonstração continua disponível.
+
+Os tópicos `etiquete.payments.retry`, `etiquete.notifications.retry` e `etiquete.orders.retry` recebem falhas transitórias. Após a terceira tentativa, o registro vai para a DLQ do domínio. Mensagens inválidas vão diretamente à DLQ. O registro contém a mensagem original, tópico, partição, offset, tentativas, instante e motivo. Para reprocessar após correção da causa, publique o envelope no tópico original com a chave do agregado, conservando o `messageId` e acrescentando `reprocessedAt`, `reprocessedBy` e `reprocessCount`. As DLQs são criadas com retenção de sete dias.
+
+Os testes PostgreSQL usam `PAYMENTS_TEST_DATABASE_URL` e `NOTIFICATIONS_TEST_DATABASE_URL`. Para o teste ponta a ponta, informe também `ORDERS_TEST_DATABASE_URL`, `RESERVATIONS_TEST_DATABASE_URL` e `KAFKA_TEST_BROKERS`. Use bancos descartáveis e um broker exclusivo. O teste inicia o Gateway e os processos de Reservas, Pedidos, Pagamentos e Notificações. Usa o hub compartilhado para Admissão e Catálogo e exercita reentrega e reprocessamento.
 
 ## Cenários
 
@@ -246,6 +256,6 @@ docker compose --profile microservices -f docker-compose.yml -f docker-compose.i
 
 Os testes executam contratos, limite de ingressos, aquisição concorrente em um processo, idempotência, expiração, sucesso/compensação, cancelamento, falhas, configuração por domínio, Gateway HTTP e comunicação híbrida com hub.
 
-Kafka real e Docker precisam de daemon/broker disponíveis. O adaptador fornecido valida envelopes, publica com chave de agregado, deduplica comandos em memória e só confirma offsets após tratar/publicar o resultado. Mensagens inválidas vão a DLQ. Falhas de negócio respondem evento de erro. **Não estão implementados** persistência transacional de Inbox/Outbox, três retries de negócio com backoff/DLQ de esgotamento, retenção de sete dias, recuperação após reinício ou isolamento de réplicas. Não usar essa base como implementação de produção.
+Kafka real e Docker precisam de daemon/broker disponíveis. O adaptador de desenvolvimento usado por Reservas valida envelopes, publica com chave de agregado, deduplica comandos em memória e só confirma offsets após tratar/publicar o resultado. Mensagens inválidas vão a DLQ. Falhas de negócio respondem evento de erro. Nesse adaptador permanecem pendentes persistência transacional de Inbox/Outbox, três retries de negócio com backoff/DLQ de esgotamento, retenção de sete dias, recuperação após reinício ou isolamento de réplicas. Não usar essa base como implementação de produção.
 
-Também permanecem para implementação: autenticação/autorização, proteção das operações internas de confirmar/liberar, rate limiting/circuit breaker persistente, PostgreSQL por serviço, Redis e observabilidade. O backend anterior permanece independente e não deve ser usado como prova de compatibilidade com `/api/v1`.
+Também permanecem para implementação: autenticação/autorização, proteção das operações internas de confirmar/liberar, rate limiting/circuit breaker persistente, persistência de Admissão, Redis e observabilidade. O backend anterior permanece independente e não deve ser usado como prova de compatibilidade com `/api/v1`.

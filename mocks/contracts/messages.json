@@ -148,6 +148,50 @@
           "data": { "amountCents": 8000 }
         }
       }
+    },
+    {
+      "topic": "etiquete.payments.commands",
+      "key": "00000006-0000-4000-8000-000000000001",
+      "value": {
+        "messageId": "00000012-0000-4000-8000-000000000008",
+        "messageType": "payment.charge",
+        "messageVersion": 1,
+        "occurredAt": "2026-11-19T15:00:00Z",
+        "producer": "orders-service",
+        "correlationId": "00000009-0000-4000-8000-000000000001",
+        "causationId": null,
+        "aggregateType": "Order",
+        "aggregateId": "00000006-0000-4000-8000-000000000001",
+        "payload": {
+          "orderId": "00000006-0000-4000-8000-000000000001",
+          "reservationId": "00000005-0000-4000-8000-000000000001",
+          "amountCents": 8000,
+          "currency": "BRL",
+          "method": "SIMULATED"
+        }
+      }
+    },
+    {
+      "topic": "etiquete.payments.commands",
+      "key": "00000006-0000-4000-8000-000000000002",
+      "value": {
+        "messageId": "00000012-0000-4000-8000-000000000009",
+        "messageType": "payment.charge",
+        "messageVersion": 1,
+        "occurredAt": "2026-11-19T15:00:00Z",
+        "producer": "orders-service",
+        "correlationId": "00000009-0000-4000-8000-000000000001",
+        "causationId": null,
+        "aggregateType": "Order",
+        "aggregateId": "00000006-0000-4000-8000-000000000002",
+        "payload": {
+          "orderId": "00000006-0000-4000-8000-000000000002",
+          "reservationId": "00000005-0000-4000-8000-000000000003",
+          "amountCents": 16000,
+          "currency": "BRL",
+          "method": "SIMULATED"
+        }
+      }
     }
   ],
   "events": [
@@ -374,7 +418,7 @@
         "occurredAt": "2026-11-19T15:00:00Z",
         "producer": "payments-service",
         "correlationId": "00000009-0000-4000-8000-000000000001",
-        "causationId": "00000012-0000-4000-8000-000000000005",
+        "causationId": "00000012-0000-4000-8000-000000000008",
         "aggregateType": "Order",
         "aggregateId": "00000006-0000-4000-8000-000000000001",
         "payload": {
@@ -399,7 +443,7 @@
         "occurredAt": "2026-11-19T15:00:00Z",
         "producer": "payments-service",
         "correlationId": "00000009-0000-4000-8000-000000000001",
-        "causationId": "00000012-0000-4000-8000-000000000005",
+        "causationId": "00000012-0000-4000-8000-000000000009",
         "aggregateType": "Order",
         "aggregateId": "00000006-0000-4000-8000-000000000002",
         "payload": {
@@ -410,7 +454,8 @@
           "currency": "BRL",
           "method": "SIMULATED",
           "status": "FAILED",
-          "failureCode": "PAYMENT_DECLINED"
+          "failureCode": "PAYMENT_DECLINED",
+          "failedAt": "2026-11-17T17:00:30Z"
         }
       }
     },
@@ -424,7 +469,7 @@
         "occurredAt": "2026-11-19T15:00:00Z",
         "producer": "payments-service",
         "correlationId": "00000009-0000-4000-8000-000000000001",
-        "causationId": "00000012-0000-4000-8000-000000000005",
+        "causationId": "00000012-0000-4000-8000-000000000006",
         "aggregateType": "Order",
         "aggregateId": "00000006-0000-4000-8000-000000000001",
         "payload": {

@@ -1,40 +1,39 @@
+import { notificationContent, notificationIntent } from '../../shared/notification-contract.js';
 import { notifications } from '../fixtures.js';
 import { notFound, paginate, uuid } from '../../shared/contracts.js';
 import { createStore, ok } from '../core.js';
 
-export function createNotifications() {
+export function createNotifications({ deps } = {}) {
   const store = createStore(notifications, 'notificationId');
 
   return {
-    async command(type, payload, context) {
+    async command(type, body, context) {
       if (type !== 'notification.send') {
         return notFound();
       }
+
+      const payload = await notificationIntent(type, body, context, deps);
+      const content = notificationContent(payload);
 
       const old = store
         .list()
         .find((n) => n.orderId === payload.orderId && n.template === payload.template);
 
-      if (old) {
+      if (old?.status === 'SENT') {
         return structuredClone(old);
       }
-
-      const confirmed = payload.template === 'ORDER_CONFIRMED';
 
       const failed = context.scenario === 'notification-failed';
 
       return store.put({
-        notificationId: uuid(),
+        notificationId: old?.notificationId || uuid(),
         orderId: payload.orderId,
-        username: payload.username,
+        username: old?.username || payload.username,
         template: payload.template,
-        title: confirmed ? 'Seu lugar está garantido!' : 'Cancelamento concluído',
-        message: confirmed
-          ? 'Pagamento aprovado e ingressos confirmados. Aproveite o evento!'
-          : 'A compra foi cancelada e as compensações foram concluídas.',
+        ...content,
         status: failed ? 'FAILED' : 'SENT',
         failureCode: failed ? 'DELIVERY_FAILED' : null,
-        createdAt: new Date().toISOString(),
+        createdAt: old?.createdAt || new Date().toISOString(),
         sentAt: failed ? null : new Date().toISOString(),
       });
     },

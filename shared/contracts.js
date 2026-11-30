@@ -22,6 +22,14 @@ export const isUuid = (value) =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
+export function isUtcTimestamp(value) {
+  return (
+    typeof value === 'string' &&
+    /T.*(?:Z|\+00:00)$/.test(value) &&
+    Number.isFinite(Date.parse(value))
+  );
+}
+
 export function validateItems(items) {
   requireValue(Array.isArray(items) && items.length > 0, 'Informe os ingressos.');
 
@@ -62,7 +70,7 @@ export function canonical(value) {
   return JSON.stringify(value);
 }
 
-export function paginate(items, query) {
+export function paginationParams(query) {
   const page = Number(query.get('page') || 1);
 
   const limit = Number(query.get('limit') || 20);
@@ -71,6 +79,12 @@ export function paginate(items, query) {
     Number.isInteger(page) && page >= 1 && Number.isInteger(limit) && limit >= 1 && limit <= 100,
     'Paginação inválida.',
   );
+
+  return { page, limit };
+}
+
+export function paginate(items, query) {
+  const { page, limit } = paginationParams(query);
 
   return {
     items: items.slice((page - 1) * limit, page * limit),
@@ -94,7 +108,10 @@ export function envelope(messageType, producer, aggregateId, payload, context = 
     producer,
     correlationId: context.correlationId || uuid(),
     causationId: context.messageId || null,
-    aggregateType: messageType.split('.')[0].replace(/^./, (c) => c.toUpperCase()),
+    aggregateType:
+      payload.orderId === aggregateId || /^(payment|notification)\./.test(messageType)
+        ? 'Order'
+        : messageType.split('.')[0].replace(/^./, (c) => c.toUpperCase()),
     aggregateId,
     payload,
   };

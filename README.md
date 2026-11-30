@@ -70,7 +70,7 @@ Cada microsserviço pode executar sozinho (`pnpm dev:service orders`, por exempl
 - [Exemplos estáticos por microsserviço](mocks/contracts/)
 - [Regras obrigatórias de contribuição](AGENTS.md)
 
-`pnpm format` padroniza a apresentação do código e `pnpm format:check` confere a formatação. `pnpm test` verifica os contratos e fluxos; `pnpm build` gera `frontend/dist`. Catálogo e Reservas possuem armazenamento PostgreSQL quando seus modos são `live`; os demais serviços ainda usam simuladores em memória. Inbox/Outbox transacionais, autenticação e recuperação de produção continuam pendentes.
+`pnpm format` padroniza a apresentação do código e `pnpm format:check` confere a formatação. `pnpm test` verifica os contratos e fluxos; `pnpm build` gera `frontend/dist`. Catálogo, Reservas, Pedidos, Pagamentos e Notificações usam PostgreSQL no modo `live`. Pagamentos e Notificações processam mensagens com Inbox e Outbox transacionais. Admissão usa memória. Autenticação e recuperação integral da SAGA continuam pendentes.
 
 ### Contêineres
 

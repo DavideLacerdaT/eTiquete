@@ -13,7 +13,7 @@
     "dev:mocks": "node scripts/mock-hub.mjs",
     "fixtures": "node scripts/export-fixtures.mjs",
     "build": "vite build --config frontend/vite.config.js",
-    "test": "node --env-file=.env --test tests/*.test.mjs",
+    "test": "node --env-file-if-exists=.env --test tests/*.test.mjs",
     "format": "prettier --write \"**/*.{js,jsx,mjs,cjs,css,html,json,yml,yaml}\"",
     "format:check": "prettier --check \"**/*.{js,jsx,mjs,cjs,css,html,json,yml,yaml}\"",
     "preview": "vite preview --config frontend/vite.config.js --host 127.0.0.1"

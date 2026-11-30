@@ -36,6 +36,7 @@ export async function openDatabase({
   lockId,
   schemaUrl,
   seed = null,
+  messaging = false,
 }) {
   const pool = new pg.Pool({
     connectionString,
@@ -51,6 +52,10 @@ export async function openDatabase({
       await client.query('SELECT pg_advisory_xact_lock($1)', [lockId]);
 
       await client.query(await readFile(schemaUrl, 'utf8'));
+
+      if (messaging) {
+        await client.query(await readFile(new URL('./messages.sql', import.meta.url), 'utf8'));
+      }
 
       if (seed) {
         await seed(client);
