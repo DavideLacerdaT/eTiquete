@@ -170,7 +170,7 @@ docker compose --profile microservices -f docker-compose.yml -f docker-compose.i
 
 Escolha Gateway HTTP na interface. Este perfil é de desenvolvimento, com **uma instância por domínio**. O broker precisa estar saudável antes dos consumidores iniciarem. O endpoint `/_mock/commands` só existe no hub e não é publicado no Nginx. As portas diretas dos serviços são ligadas apenas a `127.0.0.1`.
 
-#### Catalog com PostgreSQL
+#### Catálogo com PostgreSQL e Redis
 
 O modo `CATALOG_MODE=live` atende pelo banco exclusivo `catalog`. Na inicialização, o serviço aplica o [esquema](../services/catalog/schema.sql) e só começa a aceitar consultas depois que o banco responde. A listagem e os detalhes públicos incluem apenas eventos publicados e suas sessões. O inventário de assentos continua no serviço de Reservas.
 
@@ -186,6 +186,10 @@ Invoke-RestMethod http://localhost:8080/api/v1/events
 ```
 
 A carga de demonstração insere somente registros ausentes, sem sobrescrever dados existentes. Para usar um banco externo, informe `CATALOG_DATABASE_URL` com a conexão ao banco do Catalog. Em execução local fora do Compose, também é possível usar `PGHOST`, `PGPORT`, `PGUSER` e `PGPASSWORD`.
+
+O Catálogo consulta o Redis antes do PostgreSQL ao listar eventos, abrir um evento, listar suas sessões ou abrir uma sessão. O cache guarda os dados da consulta ao banco. Busca, categoria e paginação são aplicadas a cada requisição sobre os dados da listagem. O detalhe do evento e a lista de sessões compartilham uma entrada.
+
+No Compose, o padrão é `CATALOG_REDIS_URL=redis://redis:6379`. Defina a variável vazia para desativar o cache. Fora do Compose, informe a URL de um Redis acessível para habilitá-lo. `CATALOG_CACHE_TTL_SECONDS` controla a expiração de cada entrada (60 segundos por padrão). Alterações diretas no PostgreSQL podem aparecer após esse prazo. Falhas no Redis levam a uma consulta ao PostgreSQL.
 
 #### Reservas com PostgreSQL
 
@@ -258,4 +262,4 @@ Os testes executam contratos, limite de ingressos, aquisição concorrente em um
 
 Kafka real e Docker precisam de daemon/broker disponíveis. O adaptador de desenvolvimento usado por Reservas valida envelopes, publica com chave de agregado, deduplica comandos em memória e só confirma offsets após tratar/publicar o resultado. Mensagens inválidas vão a DLQ. Falhas de negócio respondem evento de erro. Nesse adaptador permanecem pendentes persistência transacional de Inbox/Outbox, três retries de negócio com backoff/DLQ de esgotamento, retenção de sete dias, recuperação após reinício ou isolamento de réplicas. Não usar essa base como implementação de produção.
 
-Também permanecem para implementação: autenticação/autorização, proteção das operações internas de confirmar/liberar, rate limiting/circuit breaker persistente, persistência de Admissão, Redis e observabilidade. O backend anterior permanece independente e não deve ser usado como prova de compatibilidade com `/api/v1`.
+Também permanecem para implementação: autenticação/autorização, proteção das operações internas de confirmar/liberar, rate limiting/circuit breaker persistente, persistência de Admissão e observabilidade. O backend anterior permanece independente e não deve ser usado como prova de compatibilidade com `/api/v1`.

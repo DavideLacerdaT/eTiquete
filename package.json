@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.2.6",
+    "ioredis": "^6.1.0",
     "kafkajs": "^2.2.4",
     "lucide-react": "^0.468.0",
     "pg": "^8.23.1",

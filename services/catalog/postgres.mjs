@@ -1,5 +1,7 @@
 import { createCatalogHandler } from '../../shared/catalog.js';
 import { openDatabase } from '../shared/pg.mjs';
+import { cacheCatalogReads } from './cache.mjs';
+import { openCatalogCache } from './redis.mjs';
 
 const readCatalog = `
   WITH selected_events AS (
@@ -73,13 +75,38 @@ export async function openPostgresCatalog(env, timeoutMs) {
     seed: env.CATALOG_SEED_DEMO === 'true' ? seedCatalog : null,
   });
 
-  const handler = createCatalogHandler(async (_context, [resource, id]) => {
-    const eventId = resource === 'events' ? id : null;
-    const sessionId = resource === 'sessions' ? id : null;
+  let cache;
+
+  try {
+    cache = openCatalogCache(env);
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
+
+  const readFromDatabase = async (eventId, sessionId) => {
     const { rows } = await pool.query(readCatalog, [eventId, sessionId]);
 
     return rows[0];
+  };
+
+  const read = cache
+    ? cacheCatalogReads(readFromDatabase, cache.client, cache.ttlSeconds)
+    : readFromDatabase;
+
+  const handler = createCatalogHandler(async (_context, [resource, id]) => {
+    const eventId = resource === 'events' ? id : null;
+    const sessionId = resource === 'sessions' ? id : null;
+
+    return read(eventId, sessionId);
   });
 
-  return { handler, close: () => pool.end(), check: () => pool.query('SELECT 1') };
+  return {
+    handler,
+    close: () => {
+      cache?.client.disconnect();
+      return pool.end();
+    },
+    check: () => pool.query('SELECT 1'),
+  };
 }

@@ -5,7 +5,7 @@ Os simuladores ficam em `mocks/services/`; cada arquivo possui seu próprio esta
 | Serviço | Implementação / coleção estática | Trabalho independente |
 |---|---|---|
 | Gateway | `gateway/server.mjs` / `mocks/contracts/gateway.json` | Roteamento, limites, autenticação e circuit breaker |
-| Catálogo | `services/catalog/` (PostgreSQL em modo live) ou `mocks/services/catalog.js` / `mocks/contracts/catalog.json` | Cache |
+| Catálogo | `services/catalog/` (PostgreSQL com cache Redis em modo live) ou `mocks/services/catalog.js` / `mocks/contracts/catalog.json` | Cache-Aside |
 | Admissão | `mocks/services/admissions.js` / `mocks/contracts/admissions.json` | Fila, capacidade e tokens com TTL |
 | Reservas | `services/reservations/` (PostgreSQL em modo live) ou `mocks/services/reservations.js` / `mocks/contracts/reservations.json` | Inbox/Outbox, recuperação e autenticação |
 | Pedidos | `services/orders/` (PostgreSQL em modo live) ou `mocks/services/orders.js` / `mocks/contracts/orders.json` | SAGA persistente, recuperação e compensações |

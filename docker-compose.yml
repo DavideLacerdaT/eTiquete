@@ -70,6 +70,8 @@ services:
       SERVICE_NAME: catalog
       MOCK_BASE_URL: http://mock-hub:3090
       CATALOG_DATABASE_URL: ${CATALOG_DATABASE_URL:-}
+      CATALOG_REDIS_URL: ${CATALOG_REDIS_URL-redis://redis:6379}
+      CATALOG_CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS:-60}
       PGHOST: postgres
       PGUSER: ${POSTGRES_USER:-etiquete}
       PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
@@ -77,7 +79,18 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_started
+        required: false
     ports: ['127.0.0.1:3011:3011']
+
+  redis:
+    image: redis:7-alpine
+    profiles: [microservices]
+    restart: unless-stopped
+    command:
+      ['redis-server', '--save', '', '--maxmemory', '64mb', '--maxmemory-policy', 'allkeys-lru']
+    networks: [etiquete]
 
   admissions:
     <<: *development-service

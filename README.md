@@ -42,7 +42,7 @@ Não há serviço, teste ou dashboard correspondente no repositório. O Compose 
 
 | Tecnologia | Descrição |
 |---|---|
-| Redis | Cache do catálogo e tokens temporários da fila de espera. |
+| Redis | Cache do Catálogo em modo live. Uso para tokens da fila de espera planejado. |
 | Testcontainers | Testes de integração com dependências reais em contêineres. |
 | Prometheus | Coleta e armazenamento de métricas dos serviços. |
 | Grafana | Dashboards e visualização de métricas para monitoramento. |
@@ -115,7 +115,7 @@ Fonte: [`docs/c4/nivel-1.mmd`](docs/c4/nivel-1.mmd)
 
 ### Nível 2 — Vista principal da compra e coordenação distribuída
 
-O desenho inclui os contêineres da compra: Aplicação Web, API Gateway, Admissão, Catálogo de Eventos, Reserva de Assentos, Pedidos / SAGA, Pagamento simulado e Notificações, cada um com o próprio PostgreSQL. O barramento Kafka leva reserva, orquestração da SAGA, cobrança e confirmação. O Redis, que guarda a fila e o cache, é arquitetura planejada.
+O desenho inclui os contêineres da compra: Aplicação Web, API Gateway, Admissão, Catálogo de Eventos, Reserva de Assentos, Pedidos / SAGA, Pagamento simulado e Notificações, cada um com o próprio PostgreSQL. O barramento Kafka leva reserva, orquestração da SAGA, cobrança e confirmação. O Redis atende ao cache do Catálogo no perfil `microservices`; seu uso na fila de espera está planejado.
 
 ![C4 nível 2: compra e coordenação distribuída](docs/c4/nivel-2-compra.png)
 
