@@ -157,5 +157,229 @@ test(
       database.handler.handle('POST', ['reservations', short.reservationId, 'confirm'], {}),
       (error) => error.code === 'RESERVATION_EXPIRED',
     );
+
+    const commandBody = {
+      reservationId: uuid(),
+      username: 'marina',
+      items: [{ sessionId, seatIds: [secondSeatId] }],
+      expiresInSeconds: 600,
+    };
+
+    const command = (type, payload) => database.handler.command(type, payload, {});
+
+    const commandHold = await command('reservation.hold', commandBody);
+
+    assert.equal(commandHold.status, 'HELD');
+
+    assert.deepEqual(await command('reservation.hold', commandBody), commandHold);
+
+    await assert.rejects(
+      command('reservation.hold', { ...commandBody, expiresInSeconds: 300 }),
+      (error) => error.code === 'IDEMPOTENCY_KEY_REUSED',
+    );
+
+    assert.equal(
+      (await database.handler.handle('GET', ['reservations', commandBody.reservationId])).body
+        .expiresAt,
+      commandHold.expiresAt,
+    );
+  },
+);
+
+test(
+  'PostgreSQL permite só uma reserva para assentos disputados entre instâncias',
+  { skip: !process.env.RESERVATIONS_TEST_DATABASE_URL },
+  async (t) => {
+    const connectionString = process.env.RESERVATIONS_TEST_DATABASE_URL;
+
+    const sessionId = uuid();
+
+    const firstSeatId = uuid();
+
+    const secondSeatId = uuid();
+
+    const deps = {
+      request: async () => ({ body: { sessionId } }),
+    };
+
+    const firstInstance = await openPostgresReservations(
+      { RESERVATIONS_DATABASE_URL: connectionString },
+      5000,
+      deps,
+    );
+
+    t.after(() => firstInstance.close());
+
+    const secondInstance = await openPostgresReservations(
+      { RESERVATIONS_DATABASE_URL: connectionString },
+      5000,
+      deps,
+    );
+
+    t.after(() => secondInstance.close());
+
+    const pool = new pg.Pool({ connectionString });
+
+    t.after(() => pool.end());
+
+    await pool.query(
+      `INSERT INTO seats (session_id, seat_id, section, seat_row, seat_number, price_cents)
+       VALUES ($1, $2, 'A', '01', '01', 12000), ($1, $3, 'A', '01', '02', 12000)`,
+      [sessionId, firstSeatId, secondSeatId],
+    );
+
+    const attempts = await Promise.allSettled([
+      firstInstance.handler.handle(
+        'POST',
+        ['reservations'],
+        {
+          username: 'primeira',
+          items: [{ sessionId, seatIds: [firstSeatId, secondSeatId] }],
+        },
+        { idempotencyKey: uuid(), admissionToken: 'test-token' },
+      ),
+      secondInstance.handler.handle(
+        'POST',
+        ['reservations'],
+        {
+          username: 'segunda',
+          items: [{ sessionId, seatIds: [secondSeatId, firstSeatId] }],
+        },
+        { idempotencyKey: uuid(), admissionToken: 'test-token' },
+      ),
+    ]);
+
+    const winners = attempts.filter((attempt) => attempt.status === 'fulfilled');
+
+    const losers = attempts.filter((attempt) => attempt.status === 'rejected');
+
+    assert.equal(winners.length, 1);
+
+    assert.equal(losers.length, 1);
+
+    assert.equal(losers[0].reason.code, 'SEAT_UNAVAILABLE');
+
+    const winnerId = winners[0].value.body.reservationId;
+
+    const seats = await pool.query(
+      `SELECT seat_id, status, reservation_id FROM seats
+       WHERE session_id = $1 ORDER BY seat_id`,
+      [sessionId],
+    );
+
+    assert.equal(seats.rows.length, 2);
+
+    assert.ok(
+      seats.rows.every((seat) => seat.status === 'HELD' && seat.reservation_id === winnerId),
+    );
+
+    const reservationSeats = await pool.query(
+      `SELECT reservation_id FROM reservation_seats WHERE session_id = $1`,
+      [sessionId],
+    );
+
+    assert.deepEqual(
+      reservationSeats.rows.map((row) => row.reservation_id),
+      [winnerId, winnerId],
+    );
+
+    const reservations = await pool.query(
+      `SELECT reservation_id FROM reservations WHERE items @> $1::jsonb`,
+      [JSON.stringify([{ sessionId }])],
+    );
+
+    assert.deepEqual(
+      reservations.rows.map((row) => row.reservation_id),
+      [winnerId],
+    );
+  },
+);
+
+test(
+  'PostgreSQL aplica TTL padrão de dez minutos e libera hold expirado sem requisições',
+  { skip: !process.env.RESERVATIONS_TEST_DATABASE_URL },
+  async (t) => {
+    const connectionString = process.env.RESERVATIONS_TEST_DATABASE_URL;
+
+    const sessionId = uuid();
+
+    const defaultSeatId = uuid();
+
+    const shortSeatId = uuid();
+
+    const database = await openPostgresReservations(
+      { RESERVATIONS_DATABASE_URL: connectionString },
+      5000,
+      { request: async () => ({ body: { sessionId } }) },
+      { expiryIntervalMs: 25 },
+    );
+
+    t.after(() => database.close());
+
+    const pool = new pg.Pool({ connectionString });
+
+    t.after(() => pool.end());
+
+    await pool.query(
+      `INSERT INTO seats (session_id, seat_id, section, seat_row, seat_number, price_cents)
+       VALUES ($1, $2, 'A', '01', '01', 12000), ($1, $3, 'A', '01', '02', 12000)`,
+      [sessionId, defaultSeatId, shortSeatId],
+    );
+
+    const hold = (seatId, expiresInSeconds) =>
+      database.handler.handle(
+        'POST',
+        ['reservations'],
+        {
+          username: 'marina',
+          items: [{ sessionId, seatIds: [seatId] }],
+          ...(expiresInSeconds && { expiresInSeconds }),
+        },
+        { idempotencyKey: uuid(), admissionToken: 'test-token' },
+      );
+
+    const standard = (await hold(defaultSeatId)).body;
+
+    const duration = await pool.query(
+      `SELECT EXTRACT(EPOCH FROM expires_at - created_at) AS seconds
+       FROM reservations WHERE reservation_id = $1`,
+      [standard.reservationId],
+    );
+
+    assert.equal(Number(duration.rows[0].seconds), 600);
+
+    const short = (await hold(shortSeatId, 1)).body;
+
+    const deadline = Date.now() + 4_000;
+
+    let reservation;
+
+    while (Date.now() < deadline) {
+      const result = await pool.query(
+        `SELECT r.status, s.status AS seat_status, s.reservation_id
+         FROM reservations r JOIN seats s ON s.session_id = $2 AND s.seat_id = $3
+         WHERE r.reservation_id = $1`,
+        [short.reservationId, sessionId, shortSeatId],
+      );
+
+      reservation = result.rows[0];
+
+      if (reservation.status === 'EXPIRED') {
+        break;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    assert.equal(reservation.status, 'EXPIRED');
+
+    assert.equal(reservation.seat_status, 'AVAILABLE');
+
+    assert.equal(reservation.reservation_id, null);
+
+    await assert.rejects(
+      database.handler.handle('POST', ['reservations', short.reservationId, 'confirm'], {}),
+      (error) => error.code === 'RESERVATION_EXPIRED',
+    );
   },
 );

@@ -197,7 +197,13 @@ No Compose, o padrão é `CATALOG_REDIS_URL=redis://redis:6379`. Defina a variá
 
 O inventário tem chave `(session_id, seat_id)`, preço em centavos e estados `AVAILABLE`, `HELD` e `SOLD`. A reserva guarda `HELD`, `CONFIRMED`, `RELEASED` ou `EXPIRED`, seus itens, prazo e vínculo opcional com o pedido. Aquisição bloqueia as linhas de assento em ordem estável e grava todos os itens na mesma transação; conflito aborta a compra inteira. Expiração é reconciliada dentro das consultas e comandos, com `expires_at` do PostgreSQL como fonte de verdade. Chave HTTP e resposta de criação são persistidas para repetição idempotente. Cancelar uma reserva confirmada marca `cancelledAt` e mantém os assentos vendidos.
 
-Esta etapa implementa a modelagem e as transições locais. Publicação transacional via Outbox, Inbox para mensagens, expiração em segundo plano, autenticação e recuperação após falhas da SAGA ainda não estão implementadas; o serviço não deve ser tratado como pronto para produção. O teste de concorrência no PostgreSQL usa `RESERVATIONS_TEST_DATABASE_URL` e é ignorado quando não há banco de teste configurado.
+O hold sem prazo explícito expira em 600 segundos (10 minutos); um prazo solicitado não pode ultrapassar esse limite. O processo de Reservas em modo live inicia uma reconciliação ao abrir o banco e repete a verificação a cada 5 segundos, mesmo sem tráfego HTTP ou Kafka. A transição `HELD` → `EXPIRED` e a liberação dos assentos ocorrem na mesma transação PostgreSQL. Consultas e comandos também verificam a expiração antes de responder, de modo que a validade não depende da próxima execução periódica. O simulador em memória aplica a mesma validade ao receber uma operação.
+
+Na aquisição, a atualização de cada assento exige `AVAILABLE` e ausência de `reservation_id`. Se alguma atualização não adquirir exatamente uma linha, a transação retorna `409 SEAT_UNAVAILABLE` e desfaz toda a reserva. O teste PostgreSQL disputa dois assentos em ordem inversa por instâncias independentes do serviço e verifica que ambos pertencem ao único vencedor.
+
+Ao repetir `reservation.hold` com o mesmo `reservationId`, Reservas compara os dados de criação da reserva (`username`, `items` e `expiresInSeconds`). Uma repetição igual devolve o estado atual da reserva; uma mudança nesses dados retorna `409 IDEMPOTENCY_KEY_REUSED`, sem alterar o hold existente. Os adaptadores mock e PostgreSQL aplicam a mesma regra.
+
+Esta etapa implementa a modelagem e as transições locais. Publicação transacional via Outbox, Inbox para mensagens, autenticação e recuperação após falhas da SAGA ainda não estão implementadas; o serviço não deve ser tratado como pronto para produção. Os testes de concorrência e expiração no PostgreSQL usam `RESERVATIONS_TEST_DATABASE_URL` e são ignorados quando não há banco de teste configurado.
 
 #### Pedidos com PostgreSQL
 

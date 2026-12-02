@@ -124,11 +124,20 @@ async function insertHold(client, { body, context, ttl, selected }) {
       [reservationId, seat.sessionId, seat.seatId, seat.priceCents],
     );
 
-    await client.query(
+    const claimed = await client.query(
       `UPDATE seats SET status = 'HELD', reservation_id = $3
-       WHERE session_id = $1 AND seat_id = $2`,
+       WHERE session_id = $1 AND seat_id = $2
+         AND status = 'AVAILABLE' AND reservation_id IS NULL`,
       [seat.sessionId, seat.seatId, reservationId],
     );
+
+    if (claimed.rowCount !== 1) {
+      fail(
+        409,
+        'SEAT_UNAVAILABLE',
+        'Um dos assentos acabou de ser reservado. Escolha outro lugar.',
+      );
+    }
   }
 
   return reservationId;

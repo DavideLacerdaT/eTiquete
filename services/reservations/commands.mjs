@@ -13,22 +13,24 @@ export function createCommands({ pool, hold, transition }) {
       await expire(client);
 
       const { rows } = await client.query(
-        'SELECT reservation_id FROM reservations WHERE reservation_id = $1',
-        [reservationId],
+        `SELECT r.reservation_id, i.fingerprint FROM reservations r
+         LEFT JOIN reservation_idempotency i
+           ON i.operation = 'hold' AND i.idempotency_key = $2
+         WHERE r.reservation_id = $1`,
+        [reservationId, `hold:${reservationId}`],
       );
 
-      return rows.length ? readReservation(client, reservationId) : null;
+      return rows.length
+        ? { record: await readReservation(client, reservationId), fingerprint: rows[0].fingerprint }
+        : null;
     });
 
     if (existing) {
-      if (
-        existing.username !== body.username ||
-        canonical(existing.items) !== canonical(body.items)
-      ) {
+      if (existing.fingerprint !== canonical(body)) {
         fail(409, 'IDEMPOTENCY_KEY_REUSED', 'A reserva já existe com outros dados.');
       }
 
-      return existing;
+      return existing.record;
     }
 
     return (

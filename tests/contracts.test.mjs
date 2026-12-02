@@ -699,6 +699,16 @@ test('comandos duplicados de reserva e notificação não repetem efeitos', asyn
 
   assert.deepEqual(await net.command('reservations', 'reservation.hold', body, ctx()), first);
 
+  await assert.rejects(
+    net.command('reservations', 'reservation.hold', { ...body, expiresInSeconds: 300 }, ctx()),
+    errorCode('IDEMPOTENCY_KEY_REUSED'),
+  );
+
+  assert.equal(
+    (await net.api('GET', `/reservations/${body.reservationId}`)).body.expiresAt,
+    first.expiresAt,
+  );
+
   const notification = {
     orderId: uuid(),
     username: 'marina',
@@ -732,6 +742,26 @@ test('coleções estáticas cobrem os sete serviços com exemplos HTTP e IDs est
       assert.ok(example.response.status >= 200 && example.response.status < 300);
     }
   }
+});
+
+test('contrato de hold explicita conflito ao reutilizar chave com outro conteúdo', async () => {
+  const fixture = JSON.parse(
+    await readFile(new URL('../mocks/contracts/reservations.json', import.meta.url), 'utf8'),
+  );
+
+  const hold = fixture.examples.find(
+    (example) =>
+      example.request.method === 'POST' && example.request.path === '/api/v1/reservations',
+  );
+
+  assert.ok(hold);
+
+  assert.ok(
+    hold.errors.some(
+      (response) =>
+        response.status === 409 && response.body.error.code === 'IDEMPOTENCY_KEY_REUSED',
+    ),
+  );
 });
 
 test('eventos financeiros e confirmações referenciam o comando do mesmo pedido nas coleções estáticas', async () => {

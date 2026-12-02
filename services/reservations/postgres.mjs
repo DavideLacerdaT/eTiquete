@@ -42,7 +42,7 @@ async function listReservations(client, query) {
 }
 
 // Fachada do serviço de Reservas: abre o banco, monta os módulos e roteia as requisições.
-export async function openPostgresReservations(env, timeoutMs, deps) {
+export async function openPostgresReservations(env, timeoutMs, deps, options = {}) {
   const pool = await openDatabase({
     label: 'Reservations',
     connectionString: env.RESERVATIONS_DATABASE_URL,
@@ -103,5 +103,39 @@ export async function openPostgresReservations(env, timeoutMs, deps) {
     command: createCommands({ pool, hold, transition }),
   };
 
-  return { handler, close: () => pool.end(), check: () => pool.query('SELECT 1') };
+  const expiryIntervalMs = options.expiryIntervalMs ?? 5_000;
+
+  let expiryTask = null;
+
+  function sweepExpiredReservations() {
+    if (expiryTask) {
+      return;
+    }
+
+    expiryTask = transaction(pool, expire)
+      .catch((error) => {
+        console.error('Reservations expiry:', error);
+      })
+      .finally(() => {
+        expiryTask = null;
+      });
+  }
+
+  const expiryTimer = setInterval(sweepExpiredReservations, expiryIntervalMs);
+
+  expiryTimer.unref();
+
+  sweepExpiredReservations();
+
+  return {
+    handler,
+    async close() {
+      clearInterval(expiryTimer);
+
+      await expiryTask;
+
+      await pool.end();
+    },
+    check: () => pool.query('SELECT 1'),
+  };
 }

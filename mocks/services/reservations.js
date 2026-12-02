@@ -16,6 +16,8 @@ export function createReservations({ deps, now = Date.now }) {
 
   const once = idempotency();
 
+  const commandHolds = new Map();
+
   const seats = structuredClone(seedSeats);
 
   function expire() {
@@ -201,6 +203,10 @@ export function createReservations({ deps, now = Date.now }) {
 
           updateSeats(record, 'HELD');
 
+          if (context.commandReservationId) {
+            commandHolds.set(record.reservationId, canonical(body));
+          }
+
           return created(record);
         });
       }
@@ -216,10 +222,7 @@ export function createReservations({ deps, now = Date.now }) {
         const existing = store.records.get(reservationId);
 
         if (existing) {
-          if (
-            existing.username !== body.username ||
-            canonical(existing.items) !== canonical(body.items)
-          ) {
+          if (commandHolds.get(reservationId) !== canonical(body)) {
             fail(409, 'IDEMPOTENCY_KEY_REUSED', 'A reserva já existe com outros dados.');
           }
 
