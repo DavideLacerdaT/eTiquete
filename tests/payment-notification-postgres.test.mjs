@@ -91,23 +91,65 @@ test(
     const paymentId = first.body.paymentId;
     const read = async () => (await db.handler.handle('GET', ['payments', paymentId])).body;
     const queued = await db.pool.query(
-      "SELECT envelope FROM message_outbox WHERE topic = 'etiquete.payments.commands' AND envelope->>'aggregateId' = $1",
+      "SELECT envelope, published_at FROM message_outbox WHERE topic = 'etiquete.payments.commands' AND envelope->>'aggregateId' = $1",
       [body.orderId],
     );
     assert.equal(queued.rowCount, 1);
+    assert.equal(queued.rows[0].published_at, null);
     const message = queued.rows[0].envelope;
+    const pending = await db.pool.query(
+      'SELECT amount_cents, currency, method, status FROM payments WHERE order_id = $1',
+      [body.orderId],
+    );
+    assert.equal(pending.rowCount, 1);
+    assert.equal(pending.rows[0].status, 'PENDING');
+    assert.equal(Number(pending.rows[0].amount_cents), body.amountCents);
+    assert.equal(pending.rows[0].currency, 'BRL');
+    assert.equal(pending.rows[0].method, 'SIMULATED');
     await db.close();
     db = await openPostgresPayments(env, 5000);
     await Promise.all([db.consume(message, {}), db.consume(message, {})]);
     assert.equal((await read()).status, 'SUCCEEDED');
     assert.deepEqual(await post(body, ctx), first);
     const events = await db.pool.query(
-      "SELECT envelope FROM message_outbox WHERE envelope->>'causationId' = $1",
-      [message.messageId],
+      `SELECT e.envelope,
+              e.xmin::text AS event_xmin,
+              p.xmin::text AS payment_xmin,
+              p.status,
+              p.paid_at,
+              p.failure_code,
+              p.failed_at,
+              p.amount_cents,
+              p.currency,
+              p.method,
+              i.xmin::text AS inbox_xmin
+       FROM message_outbox e
+       JOIN payments p ON p.order_id = $2::uuid
+       JOIN message_inbox i ON i.message_id = $1::uuid
+       WHERE e.envelope->>'causationId' = $1::text
+         AND e.envelope->>'messageType' = 'payment.succeeded'`,
+      [message.messageId, body.orderId],
     );
     assert.equal(events.rowCount, 1);
     assert.equal(events.rows[0].envelope.messageType, 'payment.succeeded');
     assert.equal(events.rows[0].envelope.correlationId, ctx.correlationId);
+    assert.equal(events.rows[0].status, 'SUCCEEDED');
+    assert.ok(events.rows[0].paid_at);
+    assert.equal(events.rows[0].failure_code, null);
+    assert.equal(events.rows[0].failed_at, null);
+    assert.equal(Number(events.rows[0].amount_cents), body.amountCents);
+    assert.equal(events.rows[0].currency, 'BRL');
+    assert.equal(events.rows[0].method, 'SIMULATED');
+    assert.equal(events.rows[0].envelope.payload.amountCents, body.amountCents);
+    assert.equal(events.rows[0].envelope.payload.currency, 'BRL');
+    assert.equal(events.rows[0].envelope.payload.method, 'SIMULATED');
+    assert.equal(events.rows[0].payment_xmin, events.rows[0].event_xmin);
+    assert.equal(events.rows[0].inbox_xmin, events.rows[0].event_xmin);
+    assert.equal(
+      (await db.pool.query('SELECT payment_id FROM payments WHERE order_id = $1', [body.orderId]))
+        .rowCount,
+      1,
+    );
 
     const refundBody = { paymentId, orderId: body.orderId, reason: 'CUSTOMER_REQUEST' };
     const refund = envelope('payment.refund', 'orders-service', body.orderId, refundBody);
@@ -144,11 +186,25 @@ test(
     const refusedBody = charge();
     const refused = envelope('payment.charge', 'orders-service', refusedBody.orderId, refusedBody);
     await db.consume(refused, { scenario: 'payment-declined' });
-    const declined = (
-      await db.pool.query('SELECT * FROM payments WHERE order_id=$1', [refusedBody.orderId])
-    ).rows[0];
+    await db.consume(refused, { scenario: 'payment-declined' });
+    const declinedRows = await db.pool.query('SELECT * FROM payments WHERE order_id=$1', [
+      refusedBody.orderId,
+    ]);
+    assert.equal(declinedRows.rowCount, 1);
+    const declined = declinedRows.rows[0];
     assert.equal(declined.status, 'FAILED');
     assert.ok(declined.failed_at);
+    assert.equal(declined.failure_code, 'PAYMENT_DECLINED');
+    assert.equal(Number(declined.amount_cents), refusedBody.amountCents);
+    assert.equal(declined.currency, 'BRL');
+    assert.equal(declined.method, 'SIMULATED');
+    const failures = await db.pool.query(
+      `SELECT envelope FROM message_outbox
+       WHERE envelope->>'causationId' = $1 AND envelope->>'messageType' = 'payment.failed'`,
+      [refused.messageId],
+    );
+    assert.equal(failures.rowCount, 1);
+    assert.equal(failures.rows[0].envelope.payload.failureCode, 'PAYMENT_DECLINED');
     await assert.rejects(
       db.handler.handle(
         'POST',
