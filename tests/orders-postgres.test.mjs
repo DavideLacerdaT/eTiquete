@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import pg from 'pg';
 import { openPostgresOrders } from '../services/orders/postgres.mjs';
-import { envelope, uuid } from '../shared/contracts.js';
+import { ApiError, envelope, uuid } from '../shared/contracts.js';
 
 test(
   'PostgreSQL persiste pedido, SAGA, idempotência e transições',
@@ -804,5 +804,144 @@ test(
     assert.equal(callsOf(commands, 'payment.charge', paidId).length, 0);
 
     assert.equal(callsOf(commands, 'payment.charge', createdId).length, 1);
+  },
+);
+
+test(
+  'PostgreSQL marca intervenção manual quando o estorno falha de vez',
+  { skip: !process.env.ORDERS_TEST_DATABASE_URL },
+  async (t) => {
+    const commands = [];
+
+    const service = await openPostgresOrders(
+      {
+        ORDERS_DATABASE_URL: process.env.ORDERS_TEST_DATABASE_URL,
+        MESSAGING_MODE: 'kafka',
+        PAYMENTS_MODE: 'live',
+      },
+      5000,
+      kafkaDeps(new Map(), commands),
+    );
+
+    t.after(async () => {
+      await service.settled();
+
+      await service.close();
+    });
+
+    const orderId = uuid();
+
+    await service.pool.query(
+      `INSERT INTO orders (
+         order_id, saga_id, reservation_id, payment_id, username, items, amount_cents,
+         status, saga_status, current_step
+       ) VALUES ($1, $1, $2, $3, 'marina', $4::jsonb, 8000, 'REFUND_PENDING', 'COMPENSATING', 'compensating')`,
+      [orderId, uuid(), uuid(), JSON.stringify([{ sessionId: uuid(), seatIds: [uuid()] }])],
+    );
+
+    await service.handlePaymentResult(
+      envelope('payment.refund.failed', 'payments-service', orderId, {
+        error: {
+          status: 503,
+          code: 'DEPENDENCY_UNAVAILABLE',
+          message: 'O estorno precisa ser reprocessado.',
+        },
+      }),
+    );
+
+    const order = await service.handler.handle('GET', ['orders', orderId]);
+
+    assert.equal(order.body.status, 'REFUND_PENDING');
+
+    assert.equal(order.body.sagaStatus, 'MANUAL_INTERVENTION');
+
+    assert.equal(order.body.lastError, 'DEPENDENCY_UNAVAILABLE');
+
+    assert.equal(callsOf(commands, 'reservation.confirm', orderId).length, 0);
+  },
+);
+
+test(
+  'PostgreSQL estorna quando a confirmação da reserva é recusada',
+  { skip: !process.env.ORDERS_TEST_DATABASE_URL },
+  async (t) => {
+    const reservations = new Map();
+
+    const commands = [];
+
+    const deps = kafkaDeps(reservations, commands);
+
+    const succeed = deps.command;
+
+    deps.command = async (service, type, payload) => {
+      if (type === 'reservation.confirm') {
+        commands.push({ service, type, payload });
+
+        throw new ApiError(409, 'RESERVATION_EXPIRED', 'A reserva expirou.');
+      }
+
+      return succeed(service, type, payload);
+    };
+
+    const service = await openPostgresOrders(
+      {
+        ORDERS_DATABASE_URL: process.env.ORDERS_TEST_DATABASE_URL,
+        MESSAGING_MODE: 'kafka',
+        PAYMENTS_MODE: 'live',
+      },
+      5000,
+      deps,
+    );
+
+    t.after(async () => {
+      await service.settled();
+
+      await service.close();
+    });
+
+    const reservation = rememberReservation(reservations);
+
+    const created = await service.handler.handle(
+      'POST',
+      ['orders'],
+      orderBody(reservation),
+      context(),
+    );
+
+    const paymentId = uuid();
+
+    await service.handlePaymentResult(
+      envelope('payment.succeeded', 'payments-service', created.body.orderId, {
+        orderId: created.body.orderId,
+        reservationId: reservation.reservationId,
+        paymentId,
+        amountCents: reservation.amountCents,
+        paidAt: new Date().toISOString(),
+      }),
+    );
+
+    const order = await service.handler.handle('GET', ['orders', created.body.orderId]);
+
+    assert.equal(order.body.status, 'REFUND_PENDING');
+
+    assert.equal(order.body.sagaStatus, 'COMPENSATING');
+
+    assert.notEqual(order.body.status, 'CONFIRMED');
+
+    assert.equal(callsOf(commands, 'reservation.confirm', created.body.orderId).length, 1);
+
+    const refunds = await service.pool.query(
+      `SELECT envelope->'payload' AS payload
+       FROM message_outbox
+       WHERE envelope->>'aggregateId' = $1
+         AND envelope->>'messageType' = 'payment.refund'`,
+      [created.body.orderId],
+    );
+
+    assert.equal(refunds.rowCount, 1);
+
+    assert.equal(refunds.rows[0].payload.paymentId, paymentId);
+
+    assert.equal(refunds.rows[0].payload.reason, 'RESERVATION_EXPIRED');
   },
 );
