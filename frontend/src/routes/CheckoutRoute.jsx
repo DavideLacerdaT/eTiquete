@@ -7,30 +7,25 @@ import { loadCatalog, loadEvent } from '../services/catalog-view.js';
 import { Empty } from '../ui.jsx';
 import { paths } from './paths.js';
 
+const loadEvents = (options) => loadCatalog({}, options);
+
 export default function CheckoutRoute() {
   const { eventId } = useParams();
   const navigate = useNavigate();
-  const [orderId, setOrderId] = useState(null);
+  const [createdOrder, setCreatedOrder] = useState(null);
+  const catalog = useResource(loadEvents);
 
   const loader = useCallback(
-    async (options) => {
-      const [event, catalog] = await Promise.all([
-        loadEvent(eventId, options),
-        loadCatalog({}, options),
-      ]);
-      const events = [event, ...catalog.filter((item) => item.eventId !== eventId)];
-
-      return { event, events: events.filter((item) => item.sessions.length > 0) };
-    },
+    (options) => loadEvent(eventId, options),
     [eventId],
   );
 
   const resource = useResource(loader);
   const close = useCallback(() => {
-    navigate(orderId ? paths.order(orderId) : paths.event(eventId));
-  }, [navigate, eventId, orderId]);
+    navigate(createdOrder?.eventId === eventId ? paths.order(createdOrder.orderId) : paths.event(eventId));
+  }, [navigate, eventId, createdOrder]);
 
-  const complete = useCallback((createdOrderId) => setOrderId(createdOrderId), []);
+  const complete = useCallback((orderId) => setCreatedOrder({ eventId, orderId }), [eventId]);
 
   return (
     <>
@@ -44,12 +39,14 @@ export default function CheckoutRoute() {
       </Link>
 
       <ResourceState resource={resource}>
-        {({ event, events }) =>
+        {(event) =>
           event.sessions.length ? (
             <Checkout
               key={eventId}
               initialEvent={event}
-              events={events}
+              events={[event, ...(catalog.data || []).filter((item) => item.eventId !== eventId && item.sessions.length > 0)]}
+              catalogError={catalog.error}
+              retryCatalog={catalog.retry}
               onClose={close}
               onComplete={complete}
             />
