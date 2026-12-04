@@ -239,6 +239,9 @@ Regras:
 - `username` é obrigatório e informado pelo frontend; deve ser armazenado na reserva e propagado ao pedido.
 - `items` permite agrupar sessões diferentes; o total de assentos/ingressos em todos os itens não pode ultrapassar 2. A validação é feita no backend.
 - `confirm` e `release` devem ser idempotentes.
+- A confirmação vincula a reserva ao `orderId` recebido e mantém os assentos `SOLD`. Uma repetição para outro pedido deve falhar com `409 INVALID_STATE_TRANSITION`.
+- A liberação por compensação registra `releasedAt` e, quando informado, `releaseReason`; seus assentos voltam a `AVAILABLE`. Reserva expirada aceita a compensação como operação sem efeito adicional.
+- A expiração registra `expiredAt`. Os três timestamps de transição usam ISO UTC nas respostas.
 - Uma reserva `CONFIRMED` não deve ser liberada pela rotina normal de expiração.
 - Uma reserva `EXPIRED` ou `RELEASED` não pode ser confirmada posteriormente.
 
@@ -463,9 +466,9 @@ O produtor publica o comando no tópico do serviço responsável. O consumidor e
 | Evento | Tópico | Produtor | Payload mínimo | Consumidores principais |
 |---|---|---|---|---|
 | `order.created` | `etiquete.orders.events` | Pedidos | `orderId`, `customerId`, `sessionId`, `seatIds`, `amountCents` | Analytics/observabilidade |
-| `reservation.held` | `etiquete.reservations.events` | Reservas | `orderId`, `reservationId`, `sessionId`, `seatIds`, `expiresAt` | Pedidos |
+| `reservation.held` | `etiquete.reservations.events` | Reservas | `reservationId`, `items`, `expiresAt`; `orderId` quando vinculado | Pedidos |
 | `reservation.confirmed` | `etiquete.reservations.events` | Reservas | `orderId`, `reservationId`, `confirmedAt` | Pedidos |
-| `reservation.expired` | `etiquete.reservations.events` | Reservas | `orderId`, `reservationId`, `expiredAt` | Pedidos |
+| `reservation.expired` | `etiquete.reservations.events` | Reservas | `reservationId`, `expiredAt`; `orderId` quando vinculado | Pedidos |
 | `reservation.released` | `etiquete.reservations.events` | Reservas | `orderId`, `reservationId`, `reason` | Pedidos |
 | `payment.succeeded` | `etiquete.payments.events` | Pagamentos | `orderId`, `paymentId`, `amountCents`, `paidAt` | Pedidos |
 | `payment.failed` | `etiquete.payments.events` | Pagamentos | `orderId`, `paymentId`, `failureCode`, `failedAt` | Pedidos |

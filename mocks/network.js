@@ -90,7 +90,8 @@ export function createMockNetwork(options = {}) {
         'payment.refund': 'payment.refunded',
         'reservation.hold': 'reservation.held',
         'reservation.confirm': 'reservation.confirmed',
-        'reservation.release': 'reservation.released',
+        'reservation.release':
+          result.status === 'EXPIRED' ? 'reservation.expired' : 'reservation.released',
         'reservation.cancel': 'reservation.cancelled',
         'notification.send':
           result.status === 'FAILED' ? 'notification.failed' : 'notification.sent',

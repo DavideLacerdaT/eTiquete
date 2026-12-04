@@ -32,6 +32,7 @@ export const reservations = [
     items: [{ sessionId: id(2, 1), seatIds: [id(4, 2)] }],
     status: 'EXPIRED',
     expiresAt: '2026-11-18T17:10:00Z',
+    expiredAt: '2026-11-18T17:10:05Z',
     amountCents: 12000,
   },
   {
@@ -40,6 +41,9 @@ export const reservations = [
     items: [{ sessionId: id(2, 4), seatIds: [id(4, 302)] }],
     status: 'RELEASED',
     expiresAt: '2026-11-17T17:10:00Z',
+    releasedAt: '2026-11-17T17:09:00Z',
+    releaseReason: 'PAYMENT_DECLINED',
     amountCents: 16000,
+    orderId: id(6, 2),
   },
 ];

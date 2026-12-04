@@ -3,14 +3,16 @@ import { transaction } from '../shared/pg.mjs';
 import { expire, readReservation } from './repository.mjs';
 
 // Comandos assíncronos (Kafka) recebidos de outros serviços, como a SAGA de Pedidos.
-export function createCommands({ pool, hold, transition }) {
+export function createCommands({ pool, hold, transition, publishEvents = false }) {
   async function holdCommand(payload, context) {
     requireValue(isUuid(payload.reservationId), 'reservationId deve ser UUID.');
 
     const { reservationId, orderId, ...body } = payload;
 
+    requireValue(!orderId || isUuid(orderId), 'orderId deve ser UUID.');
+
     const existing = await transaction(pool, async (client) => {
-      await expire(client);
+      await expire(client, publishEvents);
 
       const { rows } = await client.query(
         `SELECT r.reservation_id, i.fingerprint FROM reservations r
@@ -30,6 +32,10 @@ export function createCommands({ pool, hold, transition }) {
         fail(409, 'IDEMPOTENCY_KEY_REUSED', 'A reserva já existe com outros dados.');
       }
 
+      if (existing.record.orderId && orderId && existing.record.orderId !== orderId) {
+        fail(409, 'INVALID_STATE_TRANSITION', 'A reserva está vinculada a outro pedido.');
+      }
+
       return existing.record;
     }
 
@@ -38,6 +44,7 @@ export function createCommands({ pool, hold, transition }) {
         ...context,
         internalCommand: true,
         commandReservationId: reservationId,
+        commandOrderId: orderId,
         idempotencyKey: `hold:${reservationId}`,
       })
     ).body;
@@ -55,7 +62,7 @@ export function createCommands({ pool, hold, transition }) {
     }
 
     if (Object.hasOwn(transitions, type)) {
-      return (await transition(payload.reservationId, transitions[type], payload)).body;
+      return (await transition(payload.reservationId, transitions[type], payload, context)).body;
     }
 
     return notFound();

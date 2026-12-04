@@ -1,5 +1,13 @@
-import { canonical, fail, requireValue, uuid, validateItems } from '../../shared/contracts.js';
+import {
+  canonical,
+  envelope,
+  fail,
+  requireValue,
+  uuid,
+  validateItems,
+} from '../../shared/contracts.js';
 import { created } from '../../mocks/core.js';
+import { enqueue } from '../shared/messages.mjs';
 import { transaction } from '../shared/pg.mjs';
 import { expire, readReservation } from './repository.mjs';
 
@@ -31,9 +39,13 @@ function validateHold(body, context) {
   return { ttl, fingerprint: canonical(body) };
 }
 
-function replayStored(stored, fingerprint) {
+function replayStored(stored, fingerprint, orderId) {
   if (stored.fingerprint !== fingerprint) {
     fail(409, 'IDEMPOTENCY_KEY_REUSED', 'Esta chave já foi usada com outro conteúdo.');
+  }
+
+  if (stored.response.orderId && orderId && stored.response.orderId !== orderId) {
+    fail(409, 'INVALID_STATE_TRANSITION', 'A reserva está vinculada a outro pedido.');
   }
 
   return created(stored.response);
@@ -106,14 +118,16 @@ async function insertHold(client, { body, context, ttl, selected }) {
 
   await client.query(
     `INSERT INTO reservations
-     (reservation_id, username, items, status, amount_cents, expires_at)
-     VALUES ($1, $2, $3::jsonb, 'HELD', $4, now() + $5::integer * interval '1 second')`,
+     (reservation_id, username, items, status, amount_cents, expires_at, order_id, correlation_id)
+     VALUES ($1, $2, $3::jsonb, 'HELD', $4, now() + $5::integer * interval '1 second', $6, $7)`,
     [
       reservationId,
       body.username.trim(),
       JSON.stringify(body.items),
       selected.reduce((sum, seat) => sum + seat.priceCents, 0),
       expiresInSeconds,
+      context.commandOrderId || null,
+      context.correlationId || null,
     ],
   );
 
@@ -143,42 +157,82 @@ async function insertHold(client, { body, context, ttl, selected }) {
   return reservationId;
 }
 
-export function createHold(pool, deps) {
-  return async function hold(body, context) {
+export function createHold(pool, deps, publishEvents = false) {
+  async function inTransaction(client, body, context) {
     const { ttl, fingerprint } = validateHold(body, context);
+
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [context.idempotencyKey]);
+
+    const stored = await client.query(selectIdempotency, [context.idempotencyKey]);
+
+    if (stored.rows.length) {
+      const replay = replayStored(stored.rows[0], fingerprint, context.commandOrderId);
+
+      if (!context.internalCommand) {
+        return replay;
+      }
+
+      const current = await readReservation(client, context.commandReservationId);
+
+      if (current.orderId && context.commandOrderId && current.orderId !== context.commandOrderId) {
+        fail(409, 'INVALID_STATE_TRANSITION', 'A reserva está vinculada a outro pedido.');
+      }
+
+      return created(current);
+    }
+
+    if (context.commandReservationId) {
+      const existing = await client.query('SELECT 1 FROM reservations WHERE reservation_id = $1', [
+        context.commandReservationId,
+      ]);
+
+      if (existing.rowCount) {
+        fail(409, 'IDEMPOTENCY_KEY_REUSED', 'A reserva já existe com outros dados.');
+      }
+    }
+
+    await expire(client, publishEvents);
+
+    const selected = await lockSeats(client, body, context);
+
+    const reservationId = await insertHold(client, { body, context, ttl, selected });
+
+    const record = await readReservation(client, reservationId);
+
+    await client.query(
+      `INSERT INTO reservation_idempotency (operation, idempotency_key, fingerprint, response)
+       VALUES ('hold', $1, $2, $3::jsonb)`,
+      [context.idempotencyKey, fingerprint, JSON.stringify(record)],
+    );
+
+    if (publishEvents && !context.internalCommand) {
+      const event = envelope(
+        'reservation.held',
+        'reservations-service',
+        record.reservationId,
+        record,
+        context,
+      );
+
+      await enqueue(client, 'etiquete.reservations.events', event);
+    }
+
+    return created(record);
+  }
+
+  async function handle(body, context) {
+    const { fingerprint } = validateHold(body, context);
 
     const previous = await pool.query(selectIdempotency, [context.idempotencyKey]);
 
     if (previous.rows.length) {
-      return replayStored(previous.rows[0], fingerprint);
+      return replayStored(previous.rows[0], fingerprint, context.commandOrderId);
     }
 
     await checkAdmission(deps, body, context);
 
-    return transaction(pool, async (client) => {
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [context.idempotencyKey]);
+    return transaction(pool, (client) => inTransaction(client, body, context));
+  }
 
-      const stored = await client.query(selectIdempotency, [context.idempotencyKey]);
-
-      if (stored.rows.length) {
-        return replayStored(stored.rows[0], fingerprint);
-      }
-
-      await expire(client);
-
-      const selected = await lockSeats(client, body, context);
-
-      const reservationId = await insertHold(client, { body, context, ttl, selected });
-
-      const record = await readReservation(client, reservationId);
-
-      await client.query(
-        `INSERT INTO reservation_idempotency (operation, idempotency_key, fingerprint, response)
-         VALUES ('hold', $1, $2, $3::jsonb)`,
-        [context.idempotencyKey, fingerprint, JSON.stringify(record)],
-      );
-
-      return created(record);
-    });
-  };
+  return { handle, inTransaction };
 }

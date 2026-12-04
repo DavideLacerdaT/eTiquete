@@ -344,6 +344,7 @@
           ],
           "status": "EXPIRED",
           "expiresAt": "2026-11-18T17:10:00Z",
+          "expiredAt": "2026-11-18T17:10:05Z",
           "amountCents": 12000
         }
       }
@@ -372,7 +373,10 @@
           ],
           "status": "RELEASED",
           "expiresAt": "2026-11-17T17:10:00Z",
-          "amountCents": 16000
+          "releasedAt": "2026-11-17T17:09:00Z",
+          "releaseReason": "PAYMENT_DECLINED",
+          "amountCents": 16000,
+          "orderId": "00000006-0000-4000-8000-000000000002"
         }
       }
     },

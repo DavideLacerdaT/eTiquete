@@ -1,7 +1,9 @@
 import { isUuid, notFound, paginate } from '../../shared/contracts.js';
 import { ok } from '../../mocks/core.js';
 import { openDatabase, transaction } from '../shared/pg.mjs';
+import { createProcessor } from '../shared/messages.mjs';
 import { createCommands } from './commands.mjs';
+import { createReservationConsumer } from './consume.mjs';
 import { createHold } from './hold.mjs';
 import { expire, readReservation, seedDemo } from './repository.mjs';
 import { createTransition } from './states.mjs';
@@ -43,6 +45,8 @@ async function listReservations(client, query) {
 
 // Fachada do serviço de Reservas: abre o banco, monta os módulos e roteia as requisições.
 export async function openPostgresReservations(env, timeoutMs, deps, options = {}) {
+  const publishEvents = env.MESSAGING_MODE === 'kafka';
+
   const pool = await openDatabase({
     label: 'Reservations',
     connectionString: env.RESERVATIONS_DATABASE_URL,
@@ -50,21 +54,26 @@ export async function openPostgresReservations(env, timeoutMs, deps, options = {
     timeoutMs,
     lockId: 3013,
     schemaUrl: new URL('./schema.sql', import.meta.url),
+    messaging: publishEvents,
     seed: env.RESERVATIONS_SEED_DEMO === 'true' ? seedDemo : null,
   });
 
-  const hold = createHold(pool, deps);
+  const hold = createHold(pool, deps, publishEvents);
 
-  const transition = createTransition(pool);
+  const transition = createTransition(pool, publishEvents);
+
+  const consume = publishEvents
+    ? createProcessor(pool, 'reservations', createReservationConsumer(hold))
+    : undefined;
 
   const handler = {
     async handle(method, parts, body, context, query = new URLSearchParams()) {
       if (method === 'POST' && parts.length === 1 && parts[0] === 'reservations') {
-        return hold(body, context);
+        return hold.handle(body, context);
       }
 
       if (method === 'POST' && parts.length === 3 && parts[0] === 'reservations') {
-        return transition(parts[1], parts[2], body);
+        return transition(parts[1], parts[2], body, context);
       }
 
       if (
@@ -77,7 +86,7 @@ export async function openPostgresReservations(env, timeoutMs, deps, options = {
       }
 
       return transaction(pool, async (client) => {
-        await expire(client);
+        await expire(client, publishEvents);
 
         if (
           method === 'GET' &&
@@ -100,7 +109,7 @@ export async function openPostgresReservations(env, timeoutMs, deps, options = {
       });
     },
 
-    command: createCommands({ pool, hold, transition }),
+    command: createCommands({ pool, hold: hold.handle, transition, publishEvents }),
   };
 
   const expiryIntervalMs = options.expiryIntervalMs ?? 5_000;
@@ -112,7 +121,7 @@ export async function openPostgresReservations(env, timeoutMs, deps, options = {
       return;
     }
 
-    expiryTask = transaction(pool, expire)
+    expiryTask = transaction(pool, (client) => expire(client, publishEvents))
       .catch((error) => {
         console.error('Reservations expiry:', error);
       })
@@ -129,6 +138,8 @@ export async function openPostgresReservations(env, timeoutMs, deps, options = {
 
   return {
     handler,
+    pool,
+    consume,
     async close() {
       clearInterval(expiryTimer);
 
