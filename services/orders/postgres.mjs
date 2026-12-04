@@ -33,6 +33,8 @@ export async function openPostgresOrders(env, timeoutMs, deps) {
 
   const { createOrder, cancelOrder } = createCommands({ pool, deps, saga, tasks, paymentsByEvent });
 
+  await saga.recover();
+
   const handler = {
     async handle(method, parts, body, context, query = new URLSearchParams()) {
       if (method === 'POST' && parts.length === 1 && parts[0] === 'orders') {

@@ -1,4 +1,6 @@
-import { fail } from '../../shared/contracts.js';
+import { envelope, fail } from '../../shared/contracts.js';
+import { enqueue } from '../shared/messages.mjs';
+import { transaction } from '../shared/pg.mjs';
 import { createPaymentResultHandler } from './payment-results.mjs';
 import { readOrder } from './repository.mjs';
 import { createTransition, markManual } from './transitions.mjs';
@@ -200,12 +202,38 @@ export function createSaga({ pool, deps, publishOrderEvents, notifyByEvent }) {
     notifyStep,
   ];
 
-  async function runSaga(orderId, context) {
-    const run = { orderId, context };
+  async function lockOrder(orderId) {
+    const client = await pool.connect();
 
     try {
-      await runSteps(purchaseSteps, run);
+      await client.query('SELECT pg_advisory_lock(hashtext($1::text))', [`saga:${orderId}`]);
     } catch (error) {
+      client.release();
+
+      throw error;
+    }
+
+    return async () => {
+      try {
+        await client.query('SELECT pg_advisory_unlock(hashtext($1::text))', [`saga:${orderId}`]);
+      } finally {
+        client.release();
+      }
+    };
+  }
+
+  // A compra inteira fica sob a mesma trava da retomada, para uma reabertura não cobrar de novo.
+  async function executePurchase(orderId, context, fromName) {
+    const start = purchaseSteps.findIndex((step) => step.name === fromName);
+    const run = { orderId, context, order: await readById(orderId) };
+
+    try {
+      await runSteps(purchaseSteps.slice(start), run);
+    } catch (error) {
+      if (error.code === 'INVALID_STATE_TRANSITION') {
+        return;
+      }
+
       if (!run.payment && error.status >= 500) {
         await markManual(pool, orderId, error.code || 'DEPENDENCY_UNAVAILABLE');
 
@@ -220,6 +248,232 @@ export function createSaga({ pool, deps, publishOrderEvents, notifyByEvent }) {
       );
 
       await compensate(orderId, context, run.payment);
+    }
+  }
+
+  async function runSaga(orderId, context, held) {
+    const unlock = held || (await lockOrder(orderId));
+
+    try {
+      const current = await readById(orderId);
+
+      if (current.status !== 'PENDING' || current.sagaStatus !== 'RUNNING') {
+        return;
+      }
+
+      await executePurchase(orderId, context, 'reserve');
+    } finally {
+      await unlock();
+    }
+  }
+
+  async function outboxHas(messageType, orderId) {
+    try {
+      const found = await pool.query(
+        `SELECT 1 FROM message_outbox
+         WHERE envelope->>'messageType' = $1 AND envelope->>'aggregateId' = $2
+         LIMIT 1`,
+        [messageType, orderId],
+      );
+
+      return found.rowCount > 0;
+    } catch (error) {
+      if (error.code === '42P01') {
+        return false;
+      }
+
+      throw error;
+    }
+  }
+
+  function refundEnvelope(order, reason, context) {
+    return envelope(
+      'payment.refund',
+      'orders-service',
+      order.orderId,
+      {
+        orderId: order.orderId,
+        paymentId: order.paymentId,
+        reason,
+      },
+      context,
+    );
+  }
+
+  // Confirmação recusada: um estorno e REFUND_PENDING. Não libera a reserva antes do resultado.
+  async function refundOnce(order, failureCode, context) {
+    if (await outboxHas('payment.refund', order.orderId)) {
+      return;
+    }
+
+    if (publishOrderEvents) {
+      await transition(order.orderId, 'PAID', 'REFUND_PENDING', 'COMPENSATING', {
+        failureCode,
+        command: refundEnvelope(order, failureCode, context),
+        context,
+      });
+
+      return;
+    }
+
+    await transition(order.orderId, 'PAID', 'REFUND_PENDING', 'COMPENSATING', {
+      failureCode,
+      context,
+    });
+
+    await send(
+      'payments',
+      'payment.refund',
+      { orderId: order.orderId, paymentId: order.paymentId, reason: failureCode },
+      { context },
+    );
+  }
+
+  async function resumePaid(order, context) {
+    const reservation = (
+      await deps.request(
+        'reservations',
+        'GET',
+        `/reservations/${order.reservationId}`,
+        undefined,
+        context,
+      )
+    ).body;
+
+    if (reservation.status === 'HELD') {
+      try {
+        await send(
+          'reservations',
+          'reservation.confirm',
+          { orderId: order.orderId, reservationId: order.reservationId },
+          { context },
+        );
+      } catch (error) {
+        if (error.status >= 500) {
+          await markManual(pool, order.orderId, error.code || 'DEPENDENCY_UNAVAILABLE');
+
+          return;
+        }
+
+        await refundOnce(order, error.code || 'RESERVATION_EXPIRED', context);
+
+        return;
+      }
+    } else if (reservation.status !== 'CONFIRMED') {
+      await refundOnce(order, 'RESERVATION_EXPIRED', context);
+
+      return;
+    }
+
+    try {
+      await transition(order.orderId, 'PAID', 'CONFIRMED', 'COMPLETED', { context });
+    } catch (error) {
+      if (error.code === 'INVALID_STATE_TRANSITION') {
+        return;
+      }
+
+      throw error;
+    }
+
+    await notify(order.orderId, context);
+  }
+
+  async function resumePayment(order, context) {
+    if (order.paymentId) {
+      if (order.failureCode) {
+        await compensate(order.orderId, context, {
+          status: 'FAILED',
+          paymentId: order.paymentId,
+        });
+
+        return;
+      }
+
+      await executePurchase(order.orderId, context, 'mark-paid');
+
+      return;
+    }
+
+    if (await outboxHas('payment.charge', order.orderId)) {
+      return;
+    }
+
+    await executePurchase(order.orderId, context, 'charge');
+  }
+
+  async function resumeRefund(order, context) {
+    if (!publishOrderEvents || (await outboxHas('payment.refund', order.orderId))) {
+      return;
+    }
+
+    const command = refundEnvelope(
+      order,
+      order.cancelReason || order.failureCode || 'COMPENSATION',
+      context,
+    );
+
+    await transaction(pool, (client) => enqueue(client, 'etiquete.payments.commands', command));
+  }
+
+  async function resume(orderId) {
+    const unlock = await lockOrder(orderId);
+
+    try {
+      const order = await readById(orderId);
+
+      if (!['RUNNING', 'COMPENSATING'].includes(order.sagaStatus)) {
+        return;
+      }
+
+      const context = { correlationId: order.correlationId };
+
+      if (order.status === 'PENDING') {
+        await executePurchase(orderId, context, 'reserve');
+
+        return;
+      }
+
+      if (order.status === 'RESERVED') {
+        await executePurchase(orderId, context, 'start-payment');
+
+        return;
+      }
+
+      if (order.status === 'PAYMENT_PENDING') {
+        await resumePayment(order, context);
+
+        return;
+      }
+
+      if (order.status === 'PAID') {
+        await resumePaid(order, context);
+
+        return;
+      }
+
+      if (order.status === 'REFUND_PENDING') {
+        await resumeRefund(order, context);
+      }
+    } finally {
+      await unlock();
+    }
+  }
+
+  // Pedidos interrompidos voltam do passo gravado. Intervenção manual fica parada.
+  async function recover() {
+    const { rows } = await pool.query(
+      `SELECT order_id FROM orders
+       WHERE saga_status IN ('RUNNING', 'COMPENSATING')
+         AND status NOT IN ('CONFIRMED', 'CANCELLED', 'FAILED')
+       ORDER BY created_at, order_id`,
+    );
+
+    for (const row of rows) {
+      try {
+        await resume(row.order_id);
+      } catch (error) {
+        await markManual(pool, row.order_id, error.code || 'DEPENDENCY_UNAVAILABLE');
+      }
     }
   }
 
@@ -259,16 +513,28 @@ export function createSaga({ pool, deps, publishOrderEvents, notifyByEvent }) {
   ];
 
   async function runCancellation(orderId, context, reason) {
+    const unlock = await lockOrder(orderId);
+
     try {
+      const current = await readById(orderId);
+
+      if (current.status !== 'REFUND_PENDING' || current.sagaStatus !== 'COMPENSATING') {
+        return;
+      }
+
       await runSteps(cancellationSteps, { orderId, context, reason });
     } catch (error) {
       await markManual(pool, orderId, error.code || 'DEPENDENCY_UNAVAILABLE');
+    } finally {
+      await unlock();
     }
   }
 
   return {
+    hold: lockOrder,
     runSaga,
     runCancellation,
+    recover,
     handlePaymentResult: createPaymentResultHandler({ pool, deps, transition, notify }),
   };
 }

@@ -609,3 +609,200 @@ test(
     assert.equal(inbox.rowCount, 3);
   },
 );
+
+test(
+  'PostgreSQL retoma a SAGA interrompida ao abrir o serviço',
+  { skip: !process.env.ORDERS_TEST_DATABASE_URL },
+  async (t) => {
+    const reservations = new Map();
+
+    const commands = [];
+
+    const deps = {
+      request: async (service, _method, path) => {
+        if (service === 'admissions') {
+          return { body: { valid: true } };
+        }
+
+        const reservationId = path.split('/').at(-1);
+
+        return { body: reservations.get(reservationId) };
+      },
+      command: async (_service, type, payload) => {
+        commands.push({ type, payload });
+
+        if (type === 'payment.charge') {
+          return { paymentId: uuid(), status: 'SUCCEEDED' };
+        }
+
+        return { status: 'SUCCEEDED' };
+      },
+    };
+
+    const base = { ORDERS_DATABASE_URL: process.env.ORDERS_TEST_DATABASE_URL };
+
+    const kafkaEnv = { ...base, MESSAGING_MODE: 'kafka', PAYMENTS_MODE: 'live' };
+
+    const holder = { service: null };
+
+    t.after(async () => {
+      if (!holder.service) {
+        return;
+      }
+
+      await holder.service.settled();
+
+      await holder.service.close();
+    });
+
+    async function open(env) {
+      if (holder.service) {
+        await holder.service.settled();
+
+        await holder.service.close();
+
+        holder.service = null;
+      }
+
+      holder.service = await openPostgresOrders(env, 5000, deps);
+    }
+
+    async function messages(orderId, type) {
+      const found = await holder.service.pool.query(
+        `SELECT envelope FROM message_outbox
+         WHERE envelope->>'aggregateId' = $1 AND envelope->>'messageType' = $2`,
+        [orderId, type],
+      );
+
+      return found.rowCount;
+    }
+
+    await open(kafkaEnv);
+
+    const waitingReservation = rememberReservation(reservations);
+
+    const waiting = await holder.service.handler.handle(
+      'POST',
+      ['orders'],
+      orderBody(waitingReservation),
+      context(),
+    );
+
+    const waitingId = waiting.body.orderId;
+
+    assert.equal(await messages(waitingId, 'payment.charge'), 1);
+
+    const refundOrderId = uuid();
+
+    const refundPaymentId = uuid();
+
+    await holder.service.pool.query(
+      `INSERT INTO orders (
+         order_id, saga_id, reservation_id, payment_id, username, items, amount_cents,
+         status, saga_status, current_step
+       ) VALUES ($1, $1, $2, $3, 'marina', $4::jsonb, 9000, 'REFUND_PENDING', 'COMPENSATING', 'compensating')`,
+      [
+        refundOrderId,
+        uuid(),
+        refundPaymentId,
+        JSON.stringify([{ sessionId: uuid(), seatIds: [uuid()] }]),
+      ],
+    );
+
+    const refund = envelope('payment.refund', 'orders-service', refundOrderId, {
+      orderId: refundOrderId,
+      paymentId: refundPaymentId,
+      reason: 'RESERVATION_EXPIRED',
+    });
+
+    await holder.service.pool.query(
+      `INSERT INTO message_outbox (message_id, topic, envelope)
+       VALUES ($1, 'etiquete.payments.commands', $2::jsonb)`,
+      [refund.messageId, JSON.stringify(refund)],
+    );
+
+    assert.equal(await messages(refundOrderId, 'payment.refund'), 1);
+
+    await open(kafkaEnv);
+
+    assert.equal(await messages(waitingId, 'payment.charge'), 1);
+
+    assert.equal(
+      (await holder.service.handler.handle('GET', ['orders', waitingId])).body.status,
+      'PAYMENT_PENDING',
+    );
+
+    assert.equal(callsOf(commands, 'payment.charge', waitingId).length, 0);
+
+    assert.equal(await messages(refundOrderId, 'payment.refund'), 1);
+
+    const paidReservation = rememberReservation(reservations);
+
+    const paidId = uuid();
+
+    await holder.service.pool.query(
+      `INSERT INTO orders (
+         order_id, saga_id, reservation_id, payment_id, username, items, amount_cents,
+         status, saga_status, current_step
+       ) VALUES ($1, $1, $2, $3, 'marina', $4::jsonb, 8000, 'PAID', 'RUNNING', 'paid')`,
+      [paidId, paidReservation.reservationId, uuid(), JSON.stringify(paidReservation.items)],
+    );
+
+    const createdReservation = rememberReservation(reservations);
+
+    const createdId = uuid();
+
+    await holder.service.pool.query(
+      `INSERT INTO orders (
+         order_id, saga_id, reservation_id, username, items, amount_cents,
+         status, saga_status, current_step
+       ) VALUES ($1, $1, $2, 'marina', $3::jsonb, 7000, 'PENDING', 'RUNNING', 'created')`,
+      [createdId, createdReservation.reservationId, JSON.stringify(createdReservation.items)],
+    );
+
+    const manualId = uuid();
+
+    await holder.service.pool.query(
+      `INSERT INTO orders (
+         order_id, saga_id, reservation_id, username, items, amount_cents,
+         status, saga_status, current_step, last_error
+       ) VALUES (
+         $1, $1, $2, 'marina', $3::jsonb, 6000, 'PAYMENT_PENDING', 'MANUAL_INTERVENTION',
+         'manual_intervention', 'DEPENDENCY_UNAVAILABLE'
+       )`,
+      [manualId, uuid(), JSON.stringify([{ sessionId: uuid(), seatIds: [uuid()] }])],
+    );
+
+    await open(base);
+
+    const created = await holder.service.handler.handle('GET', ['orders', createdId]);
+
+    assert.equal(created.body.status, 'CONFIRMED');
+
+    assert.equal(created.body.sagaStatus, 'COMPLETED');
+
+    assert.equal(callsOf(commands, 'payment.charge', createdId).length, 1);
+
+    const paid = await holder.service.handler.handle('GET', ['orders', paidId]);
+
+    assert.equal(paid.body.status, 'CONFIRMED');
+
+    assert.equal(callsOf(commands, 'reservation.confirm', paidId).length, 1);
+
+    assert.equal(callsOf(commands, 'payment.charge', paidId).length, 0);
+
+    const manual = await holder.service.handler.handle('GET', ['orders', manualId]);
+
+    assert.equal(manual.body.status, 'PAYMENT_PENDING');
+
+    assert.equal(manual.body.sagaStatus, 'MANUAL_INTERVENTION');
+
+    await open(base);
+
+    assert.equal(callsOf(commands, 'reservation.confirm', paidId).length, 1);
+
+    assert.equal(callsOf(commands, 'payment.charge', paidId).length, 0);
+
+    assert.equal(callsOf(commands, 'payment.charge', createdId).length, 1);
+  },
+);
