@@ -14,6 +14,12 @@ CREATE TABLE IF NOT EXISTS reservations (
   CHECK (cancelled_at IS NULL OR status = 'CONFIRMED')
 );
 
+ALTER TABLE reservations ADD COLUMN IF NOT EXISTS admission_id uuid;
+ALTER TABLE reservations ADD COLUMN IF NOT EXISTS admission_token_hash text;
+
+CREATE UNIQUE INDEX IF NOT EXISTS reservations_active_admission_idx
+  ON reservations (admission_id) WHERE status = 'HELD' AND admission_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS seats (
   session_id uuid NOT NULL,
   seat_id uuid NOT NULL,

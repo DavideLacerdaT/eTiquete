@@ -121,7 +121,7 @@ O cliente não faz retries automáticos de escritas. Erros contratuais preservam
 
 1. Consulte evento e sessões; carregue o mapa com `GET /sessions/{sessionId}/seats`.
 2. Selecione até dois lugares, inclusive entre sessões. Preços de exibição usam centavos.
-3. Envie `POST /admissions` com `{ eventId, sessionId }`. A resposta é `202`.
+3. Envie `POST /admissions` com `{ eventId, sessionId }`. A resposta é `202`, com `WAITING` ou `ADMITTED`. Reutilize a chave após falha de rede; gere outra quando a admissão expirar.
 4. Enquanto `WAITING`, consulte `GET /admissions/{admissionTokenId}`. Só continue após `ADMITTED`.
 5. Envie `POST /reservations` com `{ username, items, expiresInSeconds: 600 }`, idempotência e token. Espere `201` e `HELD`.
 6. Após confirmação do usuário, envie `POST /orders` com `{ reservationId, username, items, paymentMethod: 'SIMULATED' }`, token e outra chave de idempotência. Espere `202`.

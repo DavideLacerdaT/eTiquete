@@ -89,7 +89,7 @@ export async function openPostgresReservations(env, timeoutMs, deps) {
         }
 
         if (method === 'GET' && parts[0] === 'reservations' && parts.length === 2) {
-          return ok(await readReservation(client, parts[1]));
+          return ok(await readReservation(client, parts[1], false, context.admissionToken));
         }
 
         if (method === 'GET' && parts[0] === 'reservations' && parts.length === 1) {

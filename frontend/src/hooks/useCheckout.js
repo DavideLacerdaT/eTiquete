@@ -41,6 +41,9 @@ export function useCheckout({ initialEvent, events, onComplete }) {
 
   const [purchaseContext] = useState(newContext);
 
+  const admissionContext = useRef(newContext(purchaseContext.correlationId));
+  const admissionSession = useRef(null);
+
   const reserveContext = useRef(newContext(purchaseContext.correlationId));
 
   const orderContext = useRef(newContext(purchaseContext.correlationId));
@@ -115,6 +118,7 @@ export function useCheckout({ initialEvent, events, onComplete }) {
           return;
         }
 
+        setError(null);
         setAdmission(result);
 
         if (result.status === 'ADMITTED') {
@@ -124,6 +128,7 @@ export function useCheckout({ initialEvent, events, onComplete }) {
         }
 
         if (result.status === 'EXPIRED') {
+          admissionContext.current = newContext(purchaseContext.correlationId);
           setStage('select');
 
           setError(new Error('Sua admissão expirou. Entre na fila novamente.'));
@@ -250,6 +255,14 @@ export function useCheckout({ initialEvent, events, onComplete }) {
     } catch (e) {
       setError(e);
 
+      if (e.code === 'ADMISSION_REQUIRED') {
+        admissionContext.current = newContext(purchaseContext.correlationId);
+      }
+
+      if (e.code === 'SEAT_UNAVAILABLE') {
+        reserveContext.current = newContext(purchaseContext.correlationId);
+      }
+
       setStage('select');
     } finally {
       setBusy(false);
@@ -272,17 +285,25 @@ export function useCheckout({ initialEvent, events, onComplete }) {
         e.sessions.some((s) => s.sessionId === first.sessionId),
       );
 
+      if (admissionSession.current !== first.sessionId) {
+        admissionContext.current = newContext(purchaseContext.correlationId);
+        admissionSession.current = first.sessionId;
+      }
+
       const result = await admissions.create(
         { eventId: chosenEvent.eventId, sessionId: first.sessionId },
-        { context: purchaseContext },
+        { context: admissionContext.current },
       );
 
       setAdmission(result);
 
       if (result.status === 'ADMITTED') {
         await holdSeats(result.token);
-      } else {
+      } else if (result.status === 'WAITING') {
         setStage('waiting');
+      } else {
+        admissionContext.current = newContext(purchaseContext.correlationId);
+        setError(new Error('Sua admissão expirou. Entre na fila novamente.'));
       }
     } catch (e) {
       setError(e);
@@ -323,7 +344,7 @@ export function useCheckout({ initialEvent, events, onComplete }) {
     } catch (e) {
       setError(e);
 
-      if (e.status === 410) {
+      if (e.status === 410 || e.code === 'ADMISSION_REQUIRED') {
         setExpired(true);
       }
     } finally {
@@ -356,7 +377,10 @@ export function useCheckout({ initialEvent, events, onComplete }) {
     setStage('select');
     setExpired(false);
     setCart([]);
+    setAdmission(null);
+    setReservation(null);
     reloadSeats();
+    admissionContext.current = newContext(purchaseContext.correlationId);
     reserveContext.current = newContext(purchaseContext.correlationId);
     orderContext.current = newContext(purchaseContext.correlationId);
     submitted.current = false;

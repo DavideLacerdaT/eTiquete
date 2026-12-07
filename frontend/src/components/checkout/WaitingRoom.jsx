@@ -14,7 +14,7 @@ export default function WaitingRoom({ admission }) {
 
       <p>Estamos organizando a entrada para que todos possam escolher com tranquilidade.</p>
 
-      <div className="queue-position">
+      <div className="queue-position" role="status">
         <strong>{admission?.position || '—'}</strong>
 
         <span>sua posição na fila</span>

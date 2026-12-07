@@ -15,6 +15,7 @@ export function createReservations({ deps, now = Date.now }) {
   const store = createStore(reservations, 'reservationId');
 
   const once = idempotency();
+  const admissionByReservation = new Map();
 
   const seats = structuredClone(seedSeats);
 
@@ -120,7 +121,18 @@ export function createReservations({ deps, now = Date.now }) {
       }
 
       if (method === 'GET' && parts.length === 2) {
-        return ok(store.get(parts[1]));
+        const record = store.get(parts[1]);
+        const admission = admissionByReservation.get(record.reservationId);
+
+        if (
+          context.admissionToken &&
+          admission?.token &&
+          context.admissionToken.toLowerCase() !== admission.token
+        ) {
+          fail(403, 'ADMISSION_REQUIRED', 'Use a mesma admissão que criou a reserva.');
+        }
+
+        return ok(record);
       }
 
       if (method === 'POST' && parts.length === 3 && ['confirm', 'release'].includes(parts[2])) {
@@ -145,12 +157,14 @@ export function createReservations({ deps, now = Date.now }) {
             'O prazo deve ser de 1 a 600 segundos.',
           );
 
+          let admission;
+
           if (!context.internalCommand) {
             if (!context.admissionToken) {
               fail(403, 'ADMISSION_REQUIRED', 'A admissão é obrigatória.');
             }
 
-            const admission = (
+            admission = (
               await deps.request(
                 'admissions',
                 'POST',
@@ -185,19 +199,46 @@ export function createReservations({ deps, now = Date.now }) {
             );
           }
 
+          if (admission?.expiresAt && Date.parse(admission.expiresAt) <= now()) {
+            fail(403, 'ADMISSION_REQUIRED', 'Entre na fila novamente para continuar.');
+          }
+
+          if (
+            admission?.admissionTokenId &&
+            store
+              .list()
+              .some(
+                (reservation) =>
+                  reservation.status === 'HELD' &&
+                  admissionByReservation.get(reservation.reservationId)?.id ===
+                    admission.admissionTokenId,
+              )
+          ) {
+            fail(409, 'INVALID_STATE_TRANSITION', 'Esta admissão já tem uma reserva ativa.');
+          }
+
+          const requestedExpiry =
+            now() +
+            (['reservation-expired', 'late-payment'].includes(context.scenario)
+              ? 5000
+              : ttl * 1000);
+          const admissionExpiry = admission?.expiresAt ? Date.parse(admission.expiresAt) : Infinity;
+
           const record = store.put({
             reservationId: context.commandReservationId || uuid(),
             username: body.username.trim(),
             items: structuredClone(body.items),
             status: 'HELD',
             amountCents: requested.reduce((sum, s) => sum + s.priceCents, 0),
-            expiresAt: new Date(
-              now() +
-                (['reservation-expired', 'late-payment'].includes(context.scenario)
-                  ? 5000
-                  : ttl * 1000),
-            ).toISOString(),
+            expiresAt: new Date(Math.min(requestedExpiry, admissionExpiry)).toISOString(),
           });
+
+          if (admission?.admissionTokenId) {
+            admissionByReservation.set(record.reservationId, {
+              id: admission.admissionTokenId,
+              token: context.admissionToken.toLowerCase(),
+            });
+          }
 
           updateSeats(record, 'HELD');
 

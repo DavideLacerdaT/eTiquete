@@ -97,7 +97,7 @@ const admitted = {
   eventId: id(1, 1),
   sessionId: id(2, 1),
   status: 'ADMITTED',
-  token: 'fixture-admission-token',
+  token: id(10, 2),
   expiresAt: '2026-11-19T15:10:00Z',
 };
 
@@ -140,14 +140,23 @@ const files = {
       waiting: {
         admissionTokenId: id(10, 1),
         status: 'WAITING',
-        position: 8,
+        eventId: id(1, 1),
+        sessionId: id(2, 1),
+        position: 1,
         estimatedWaitSeconds: 8,
       },
       admitted,
+      expired: {
+        admissionTokenId: id(10, 1),
+        eventId: id(1, 1),
+        sessionId: id(2, 1),
+        status: 'EXPIRED',
+      },
     },
     examples: [
       example('POST', '/admissions', 202, admitted, { eventId: id(1, 1), sessionId: id(2, 1) }, [
         invalid,
+        reused,
       ]),
       example('GET', `/admissions/${id(10, 1)}`, 200, admitted, null, [missing]),
       example(
@@ -174,6 +183,7 @@ const files = {
         [
           invalid,
           reused,
+          error(409, 'INVALID_STATE_TRANSITION', 'Esta admissão já tem uma reserva ativa.'),
           error(409, 'SEAT_UNAVAILABLE', 'Um ou mais assentos não estão disponíveis.'),
         ],
       ),
