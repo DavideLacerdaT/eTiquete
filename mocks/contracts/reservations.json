@@ -2366,6 +2366,17 @@
           "status": 409,
           "body": {
             "error": {
+              "code": "INVALID_STATE_TRANSITION",
+              "message": "Esta admissão já tem uma reserva ativa.",
+              "details": {},
+              "correlationId": "00000009-0000-4000-8000-000000000001"
+            }
+          }
+        },
+        {
+          "status": 409,
+          "body": {
+            "error": {
               "code": "SEAT_UNAVAILABLE",
               "message": "Um ou mais assentos não estão disponíveis.",
               "details": {},

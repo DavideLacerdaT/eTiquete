@@ -53,10 +53,16 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
     const { useCheckout } = await server.ssrLoadModule('/src/hooks/useCheckout.js');
     const { default: OrderDetails } = await server.ssrLoadModule('/src/pages/OrderDetails.jsx');
     const { default: SeatMap } = await server.ssrLoadModule('/src/components/checkout/SeatMap.jsx');
-    const { default: OrderResult } = await server.ssrLoadModule('/src/components/checkout/OrderResult.jsx');
+    const { default: OrderResult } = await server.ssrLoadModule(
+      '/src/components/checkout/OrderResult.jsx',
+    );
 
     function Probe() {
-      checkout = useCheckout({ initialEvent: events[0], events, onComplete: (id) => completed.push(id) });
+      checkout = useCheckout({
+        initialEvent: events[0],
+        events,
+        onComplete: (id) => completed.push(id),
+      });
       return null;
     }
 
@@ -88,7 +94,14 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
       completed = [];
       const transport = createMockTransport(network);
       const request = createApiClient((operation) => {
-        requests.push(structuredClone({ method: operation.method, path: operation.path, body: operation.body, context: operation.context }));
+        requests.push(
+          structuredClone({
+            method: operation.method,
+            path: operation.path,
+            body: operation.body,
+            context: operation.context,
+          }),
+        );
         return transport(operation);
       });
 
@@ -135,7 +148,9 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
       assert.notEqual(checkout.cart[0].sessionId, checkout.cart[1].sessionId);
       assert.ok(checkout.cart.every((seat) => seat.startsAt));
 
-      const third = checkout.seats.find((seat) => seat.status === 'AVAILABLE' && seat.seatId !== first.seatId);
+      const third = checkout.seats.find(
+        (seat) => seat.status === 'AVAILABLE' && seat.seatId !== first.seatId,
+      );
       await act(async () => checkout.toggleSeat(third));
       assert.equal(checkout.cart.length, 2);
       assert.match(checkout.error.message, /até 2 ingressos/);
@@ -146,103 +161,124 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
       assert.equal(checkout.total, checkout.cart[0].priceCents);
     });
 
-    await t.test('mapa usa setores e fileiras do contrato e distingue vazio e indisponível', async () => {
-      const render = (seats) => renderToString(React.createElement(SeatMap, {
-        seats,
-        cart: [],
-        sessionId: events[0].sessions[0].sessionId,
-        onToggleSeat() {},
-      }));
-      const seats = [
-        { seatId: 'one', section: 'Balcão', row: '03', number: '12', status: 'AVAILABLE' },
-        { seatId: 'two', section: 'Frisas', row: 'Z', number: '01', status: 'SOLD' },
-      ];
-      const markup = render(seats);
-      assert.match(markup, /Assento 0312, Balcão, disponível/);
-      assert.match(markup, /Assento Z01, Frisas, indisponível/);
-      assert.equal((markup.match(/<button/g) || []).length, 2);
-      assert.match(render([]), /Nenhum lugar disponível/);
-      assert.match(render([seats[1]]), /sem lugares disponíveis/);
-    });
+    await t.test(
+      'mapa usa setores e fileiras do contrato e distingue vazio e indisponível',
+      async () => {
+        const render = (seats) =>
+          renderToString(
+            React.createElement(SeatMap, {
+              seats,
+              cart: [],
+              sessionId: events[0].sessions[0].sessionId,
+              onToggleSeat() {},
+            }),
+          );
+        const seats = [
+          { seatId: 'one', section: 'Balcão', row: '03', number: '12', status: 'AVAILABLE' },
+          { seatId: 'two', section: 'Frisas', row: 'Z', number: '01', status: 'SOLD' },
+        ];
+        const markup = render(seats);
+        assert.match(markup, /Assento 0312, Balcão, disponível/);
+        assert.match(markup, /Assento Z01, Frisas, indisponível/);
+        assert.equal((markup.match(/<button/g) || []).length, 2);
+        assert.match(render([]), /Nenhum lugar disponível/);
+        assert.match(render([seats[1]]), /sem lugares disponíveis/);
+      },
+    );
 
-    await t.test('respostas perdidas e duplo envio reutilizam corpo, correlação e chave mesmo após TTL', async () => {
-      await setup();
-      await selectOne();
-      const createReservation = api.reservations.create;
-      let loseReservation = true;
-      let releaseResponse;
-      const pendingResponse = new Promise((resolve) => { releaseResponse = resolve; });
+    await t.test(
+      'respostas perdidas e duplo envio reutilizam corpo, correlação e chave mesmo após TTL',
+      async () => {
+        await setup();
+        await selectOne();
+        const createReservation = api.reservations.create;
+        let loseReservation = true;
+        let releaseResponse;
+        const pendingResponse = new Promise((resolve) => {
+          releaseResponse = resolve;
+        });
 
-      api.reservations.create = async (...args) => {
-        const result = await createReservation(...args);
+        api.reservations.create = async (...args) => {
+          const result = await createReservation(...args);
 
-        if (loseReservation) {
-          loseReservation = false;
-          await pendingResponse;
-          throw new ApiError(503, 'DEPENDENCY_UNAVAILABLE', 'Resposta perdida.');
-        }
+          if (loseReservation) {
+            loseReservation = false;
+            await pendingResponse;
+            throw new ApiError(503, 'DEPENDENCY_UNAVAILABLE', 'Resposta perdida.');
+          }
 
-        return result;
-      };
+          return result;
+        };
 
-      let firstAttempt;
-      await act(async () => {
-        firstAttempt = checkout.beginAdmission();
-        checkout.beginAdmission();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
-      assert.equal(checkout.busy, true);
-      const originalUsername = checkout.username;
-      await act(async () => {
-        checkout.updateUsername('outro');
-        checkout.removeSeat(checkout.cart[0].seatId, checkout.sessionId);
-      });
-      assert.equal(checkout.username, originalUsername);
-      assert.equal(checkout.cart.length, 1);
+        let firstAttempt;
+        await act(async () => {
+          firstAttempt = checkout.beginAdmission();
+          checkout.beginAdmission();
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        assert.equal(checkout.busy, true);
+        const originalUsername = checkout.username;
+        await act(async () => {
+          checkout.updateUsername('outro');
+          checkout.removeSeat(checkout.cart[0].seatId, checkout.sessionId);
+        });
+        assert.equal(checkout.username, originalUsername);
+        assert.equal(checkout.cart.length, 1);
 
-      await act(async () => {
-        releaseResponse();
-        await firstAttempt;
-      });
-      assert.equal(checkout.reservationUncertain, true);
-      await act(async () => checkout.beginAdmission());
-      assert.equal(checkout.stage, 'held');
+        await act(async () => {
+          releaseResponse();
+          await firstAttempt;
+        });
+        assert.equal(checkout.reservationUncertain, true);
+        await act(async () => checkout.beginAdmission());
+        assert.equal(checkout.stage, 'held');
 
-      const createOrder = api.orders.create;
-      let loseOrder = true;
-      api.orders.create = async (...args) => {
-        const result = await createOrder(...args);
+        const createOrder = api.orders.create;
+        let loseOrder = true;
+        api.orders.create = async (...args) => {
+          const result = await createOrder(...args);
 
-        if (loseOrder) {
-          loseOrder = false;
-          throw new ApiError(503, 'DEPENDENCY_UNAVAILABLE', 'Resposta do pedido perdida.');
-        }
+          if (loseOrder) {
+            loseOrder = false;
+            throw new ApiError(503, 'DEPENDENCY_UNAVAILABLE', 'Resposta do pedido perdida.');
+          }
 
-        return result;
-      };
+          return result;
+        };
 
-      await act(async () => checkout.submitOrder());
-      assert.equal(checkout.orderUncertain, true);
-      await act(async () => checkout.markExpired());
-      await act(async () => checkout.restartSelection());
-      assert.equal(checkout.stage, 'held');
-      await act(async () => Promise.all([checkout.submitOrder(), checkout.submitOrder()]));
-      assert.equal(checkout.stage, 'order');
-      assert.equal(completed.length, 1);
+        await act(async () => checkout.submitOrder());
+        assert.equal(checkout.orderUncertain, true);
+        await act(async () => checkout.markExpired());
+        await act(async () => checkout.restartSelection());
+        assert.equal(checkout.stage, 'held');
+        await act(async () => Promise.all([checkout.submitOrder(), checkout.submitOrder()]));
+        assert.equal(checkout.stage, 'order');
+        assert.equal(completed.length, 1);
 
-      const holds = requests.filter((request) => request.path === '/reservations' && request.method === 'POST');
-      const orders = requests.filter((request) => request.path === '/orders' && request.method === 'POST');
-      assert.equal(holds.length, 2);
-      assert.equal(orders.length, 2);
-      assert.deepEqual(holds[0], holds[1]);
-      assert.deepEqual(orders[0], orders[1]);
-      assert.notEqual(holds[0].context.idempotencyKey, orders[0].context.idempotencyKey);
-      assert.equal(holds[0].context.correlationId, orders[0].context.correlationId);
-      assert.equal(holds[0].context.admissionToken, orders[0].context.admissionToken);
-      await waitFor(() => checkout.order?.status === 'CONFIRMED', 'Pedido repetido não confirmou.');
-      assert.equal(checkout.order.sagaId, checkout.order.orderId);
-      assert.equal(network.messages.filter((message) => message.messageType === 'payment.charge').length, 1);
-    });
+        const holds = requests.filter(
+          (request) => request.path === '/reservations' && request.method === 'POST',
+        );
+        const orders = requests.filter(
+          (request) => request.path === '/orders' && request.method === 'POST',
+        );
+        assert.equal(holds.length, 2);
+        assert.equal(orders.length, 2);
+        assert.deepEqual(holds[0], holds[1]);
+        assert.deepEqual(orders[0], orders[1]);
+        assert.notEqual(holds[0].context.idempotencyKey, orders[0].context.idempotencyKey);
+        assert.equal(holds[0].context.correlationId, orders[0].context.correlationId);
+        assert.equal(holds[0].context.admissionToken, orders[0].context.admissionToken);
+        await waitFor(
+          () => checkout.order?.status === 'CONFIRMED',
+          'Pedido repetido não confirmou.',
+        );
+        assert.equal(checkout.order.sagaId, checkout.order.orderId);
+        assert.equal(
+          network.messages.filter((message) => message.messageType === 'payment.charge').length,
+          1,
+        );
+      },
+    );
 
     await t.test('fila recupera falha de consulta e só reserva após admissão', async () => {
       let now = Date.now();
@@ -278,7 +314,7 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
       network.setScenario('happy-path');
       const createReservation = api.reservations.create;
       api.reservations.create = async (...args) => ({
-        ...await createReservation(...args),
+        ...(await createReservation(...args)),
         expiresAt: new Date(Date.now() - 1000).toISOString(),
       });
       await act(async () => checkout.beginAdmission());
@@ -293,7 +329,7 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
       assert.notEqual(holds[0].context.idempotencyKey, holds[1].context.idempotencyKey);
     });
 
-    await t.test('admissão recusada no pedido pode ser renovada sem criar outra reserva', async () => {
+    await t.test('admissão recusada no pedido exige reiniciar a seleção', async () => {
       await setup();
       await reserve();
       const createOrder = api.orders.create;
@@ -310,13 +346,14 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
         return createOrder(body, options);
       };
       await act(async () => checkout.submitOrder());
-      assert.equal(checkout.needsAdmission, true);
+      assert.equal(checkout.expired, true);
       await act(async () => checkout.submitOrder());
-      assert.equal(checkout.stage, 'order');
+      assert.equal(checkout.stage, 'held');
       assert.equal(requests.filter((request) => request.path === '/reservations').length, 1);
-      assert.notEqual(contexts[0].admissionToken, contexts[1].admissionToken);
-      assert.notEqual(contexts[0].idempotencyKey, contexts[1].idempotencyKey);
-      assert.equal(contexts[0].correlationId, contexts[1].correlationId);
+      assert.equal(contexts.length, 1);
+      await act(async () => checkout.restartSelection());
+      assert.equal(checkout.stage, 'select');
+      assert.equal(checkout.reservation, null);
     });
 
     await t.test('timeline e pagamento indisponíveis não impedem acompanhar o pedido', async () => {
@@ -324,16 +361,26 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
       await reserve();
       const timeline = api.orders.timeline;
       const payment = api.payments.get;
-      api.orders.timeline = async () => { throw new Error('Histórico indisponível.'); };
-      api.payments.get = async () => { throw new Error('Pagamento indisponível.'); };
+      api.orders.timeline = async () => {
+        throw new Error('Histórico indisponível.');
+      };
+      api.payments.get = async () => {
+        throw new Error('Pagamento indisponível.');
+      };
       await act(async () => checkout.submitOrder());
-      await waitFor(() => checkout.order?.status === 'CONFIRMED', 'Falha complementar bloqueou a confirmação.');
+      await waitFor(
+        () => checkout.order?.status === 'CONFIRMED',
+        'Falha complementar bloqueou a confirmação.',
+      );
       await waitFor(() => checkout.tracking.errors.payment, 'Falha do pagamento não apareceu.');
       assert.ok(checkout.tracking.errors.timeline);
       api.orders.timeline = timeline;
       api.payments.get = payment;
       await act(async () => checkout.tracking.refresh());
-      await waitFor(() => checkout.tracking.payment?.status === 'SUCCEEDED', 'Pagamento não se recuperou.');
+      await waitFor(
+        () => checkout.tracking.payment?.status === 'SUCCEEDED',
+        'Pagamento não se recuperou.',
+      );
       assert.ok(checkout.tracking.timeline.length > 0);
       assert.equal(checkout.tracking.errors.timeline, null);
       assert.equal(checkout.tracking.errors.payment, null);
@@ -344,86 +391,120 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
       await reserve();
       await act(async () => checkout.submitOrder());
       await waitFor(() => checkout.order?.status === 'CANCELLED', 'Recusa não foi compensada.');
-      const markup = renderToString(React.createElement(OrderResult, {
-        order: checkout.order, tracking: checkout.tracking, onClose() {},
-      }));
+      const markup = renderToString(
+        React.createElement(OrderResult, {
+          order: checkout.order,
+          tracking: checkout.tracking,
+          onClose() {},
+        }),
+      );
       assert.match(markup, /pagamento foi recusado/);
       assert.doesNotMatch(markup, /Estamos cuidando/);
-      assert.equal(network.messages.filter((message) => message.messageType === 'reservation.release').length, 1);
+      assert.equal(
+        network.messages.filter((message) => message.messageType === 'reservation.release').length,
+        1,
+      );
     });
 
-    await t.test('cancelamento perdido preserva chave, exibe estorno e aguarda conclusão', async () => {
-      await setup();
-      await reserve();
-      await act(async () => checkout.submitOrder());
-      await waitFor(() => checkout.order?.status === 'CONFIRMED', 'Compra não confirmou.');
-      const orderId = checkout.order.orderId;
-      await act(async () => root.unmount());
-      root = createRoot(document.getElementById('root'));
-      const cancelOrder = api.orders.cancel;
-      let loseResponse = true;
-      let releaseCancel;
-      const pendingCancel = new Promise((resolve) => { releaseCancel = resolve; });
-      const cancelContexts = [];
+    await t.test(
+      'cancelamento perdido preserva chave, exibe estorno e aguarda conclusão',
+      async () => {
+        await setup();
+        await reserve();
+        await act(async () => checkout.submitOrder());
+        await waitFor(() => checkout.order?.status === 'CONFIRMED', 'Compra não confirmou.');
+        const orderId = checkout.order.orderId;
+        await act(async () => root.unmount());
+        root = createRoot(document.getElementById('root'));
+        const cancelOrder = api.orders.cancel;
+        let loseResponse = true;
+        let releaseCancel;
+        const pendingCancel = new Promise((resolve) => {
+          releaseCancel = resolve;
+        });
+        const cancelContexts = [];
 
-      api.orders.cancel = async (id, options) => {
-        cancelContexts.push({ ...options.context });
+        api.orders.cancel = async (id, options) => {
+          cancelContexts.push({ ...options.context });
 
-        if (loseResponse) {
-          loseResponse = false;
-          await pendingCancel;
-          throw new ApiError(503, 'DEPENDENCY_UNAVAILABLE', 'Cancelamento sem resposta.');
-        }
+          if (loseResponse) {
+            loseResponse = false;
+            await pendingCancel;
+            throw new ApiError(503, 'DEPENDENCY_UNAVAILABLE', 'Cancelamento sem resposta.');
+          }
 
-        return cancelOrder(id, options);
-      };
+          return cancelOrder(id, options);
+        };
 
-      const button = (text) => [...document.querySelectorAll('button')].find((item) => item.textContent.includes(text));
-      await act(async () => root.render(React.createElement(OrderDetails, { orderId, events, onClose() {} })));
-      await waitFor(() => button('Solicitar cancelamento'), 'Pedido não carregou.');
-      await act(async () => button('Solicitar cancelamento').click());
-      const confirmButton = button('Confirmar cancelamento');
-      await act(async () => {
-        confirmButton.click();
-        confirmButton.click();
-      });
-      assert.equal(cancelContexts.length, 1);
-      assert.equal(document.querySelector('button[aria-label="Fechar"]').disabled, true);
-      await act(async () => releaseCancel());
-      await waitFor(() => button('Confirmar cancelamento'), 'Cancelamento não permitiu repetir.');
-      await act(async () => button('Confirmar cancelamento').click());
-      assert.equal(cancelContexts.length, 2);
-      assert.deepEqual(cancelContexts[0], cancelContexts[1]);
-      await waitFor(() => document.body.textContent.includes('Estorno pendente'), 'Estorno pendente não apareceu.');
-      await waitFor(() => document.body.textContent.includes('seus ingressos foram cancelados'), 'Cancelamento não concluiu.');
-      assert.equal(button('Solicitar cancelamento'), undefined);
-      assert.equal(network.messages.filter((message) => message.messageType === 'payment.refund').length, 1);
-    });
+        const button = (text) =>
+          [...document.querySelectorAll('button')].find((item) => item.textContent.includes(text));
+        await act(async () =>
+          root.render(React.createElement(OrderDetails, { orderId, events, onClose() {} })),
+        );
+        await waitFor(() => button('Solicitar cancelamento'), 'Pedido não carregou.');
+        await act(async () => button('Solicitar cancelamento').click());
+        const confirmButton = button('Confirmar cancelamento');
+        await act(async () => {
+          confirmButton.click();
+          confirmButton.click();
+        });
+        assert.equal(cancelContexts.length, 1);
+        assert.equal(document.querySelector('button[aria-label="Fechar"]').disabled, true);
+        await act(async () => releaseCancel());
+        await waitFor(() => button('Confirmar cancelamento'), 'Cancelamento não permitiu repetir.');
+        await act(async () => button('Confirmar cancelamento').click());
+        assert.equal(cancelContexts.length, 2);
+        assert.deepEqual(cancelContexts[0], cancelContexts[1]);
+        await waitFor(
+          () => document.body.textContent.includes('Estorno pendente'),
+          'Estorno pendente não apareceu.',
+        );
+        await waitFor(
+          () => document.body.textContent.includes('seus ingressos foram cancelados'),
+          'Cancelamento não concluiu.',
+        );
+        assert.equal(button('Solicitar cancelamento'), undefined);
+        assert.equal(
+          network.messages.filter((message) => message.messageType === 'payment.refund').length,
+          1,
+        );
+      },
+    );
 
-    await t.test('intervenção manual pausa polling, permite atualização e desmontagem aborta leituras', async () => {
-      await setup({ scenario: 'refund-failed' });
-      await reserve();
-      await act(async () => checkout.submitOrder());
-      await waitFor(() => checkout.order?.status === 'CONFIRMED', 'Compra não confirmou.');
-      const orderId = checkout.order.orderId;
-      await act(async () => api.orders.cancel(orderId, { context: api.newContext() }));
-      await act(async () => network.settled());
-      await act(async () => checkout.tracking.refresh());
-      await waitFor(() => checkout.order?.sagaStatus === 'MANUAL_INTERVENTION', 'Revisão manual não apareceu.');
-      assert.equal(checkout.order.status, 'REFUND_PENDING');
-      const count = requests.length;
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 1300)));
-      assert.equal(requests.length, count, 'Polling deveria pausar para intervenção manual.');
-      let readSignal;
-      api.orders.get = (_id, options) => {
-        readSignal = options.signal;
-        return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
-      };
-      await act(async () => checkout.tracking.refresh());
-      assert.equal(readSignal.aborted, false);
-      await unmount();
-      assert.equal(readSignal.aborted, true);
-    });
+    await t.test(
+      'intervenção manual pausa polling, permite atualização e desmontagem aborta leituras',
+      async () => {
+        await setup({ scenario: 'refund-failed' });
+        await reserve();
+        await act(async () => checkout.submitOrder());
+        await waitFor(() => checkout.order?.status === 'CONFIRMED', 'Compra não confirmou.');
+        const orderId = checkout.order.orderId;
+        await act(async () => api.orders.cancel(orderId, { context: api.newContext() }));
+        await act(async () => network.settled());
+        await act(async () => checkout.tracking.refresh());
+        await waitFor(
+          () => checkout.order?.sagaStatus === 'MANUAL_INTERVENTION',
+          'Revisão manual não apareceu.',
+        );
+        assert.equal(checkout.order.status, 'REFUND_PENDING');
+        const count = requests.length;
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 1300)));
+        assert.equal(requests.length, count, 'Polling deveria pausar para intervenção manual.');
+        let readSignal;
+        api.orders.get = (_id, options) => {
+          readSignal = options.signal;
+          return new Promise((_resolve, reject) =>
+            options.signal.addEventListener('abort', () => reject(options.signal.reason), {
+              once: true,
+            }),
+          );
+        };
+        await act(async () => checkout.tracking.refresh());
+        assert.equal(readSignal.aborted, false);
+        await unmount();
+        assert.equal(readSignal.aborted, true);
+      },
+    );
   } finally {
     if (root) {
       await act(async () => root.unmount());

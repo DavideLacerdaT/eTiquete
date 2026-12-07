@@ -3,7 +3,7 @@
 > **Status:** proposta inicial para alinhamento entre os microsserviços.  
 > **Escopo:** endpoints HTTP, comandos, eventos Kafka, identificadores, estados de pedido/reserva e regras de consistência.
 >
-> Este documento transforma as decisões arquiteturais do projeto em contratos implementáveis. O documento-base define microsserviços com banco exclusivo, API Gateway e SAGA orquestrada pelo serviço de Pedidos. **Nesta revisão, RabbitMQ foi substituído por Apache Kafka** como infraestrutura de mensageria; os contratos abaixo adaptam a integração para tópicos, partições, chaves e consumer groups. Outbox, Retry/DLQ, Redis para cache/admissão e PostgreSQL como persistência permanecem. Os caminhos, nomes de eventos, campos, tópicos e códigos HTTP são uma **convenção proposta** pelo grupo e devem ser validados antes da implementação.
+> Este documento transforma as decisões arquiteturais do projeto em contratos implementáveis. O documento-base define microsserviços com banco exclusivo, API Gateway e SAGA orquestrada pelo serviço de Pedidos. **Nesta revisão, RabbitMQ foi substituído por Apache Kafka** como infraestrutura de mensageria; os contratos abaixo adaptam a integração para tópicos, partições, chaves e consumer groups. Outbox, Retry/DLQ, Redis para cache e PostgreSQL como persistência permanecem. Os caminhos, nomes de eventos, campos, tópicos e códigos HTTP são uma **convenção proposta** pelo grupo e devem ser validados antes da implementação.
 
 ---
 
@@ -13,7 +13,7 @@
 |---|---|---|
 | **API Gateway** | Entrada HTTP do frontend, roteamento, autenticação/validação de token de admissão, limite de requisições e Circuit Breaker | Não é dono dos dados de negócio |
 | **Catálogo** | Consulta e manutenção de eventos, sessões e informações necessárias para exibir o mapa de assentos | Eventos, sessões, locais e metadados do catálogo |
-| **Admissão** | Fila de espera, emissão e validação de tokens temporários e limite de entrada no checkout | Estado da fila e admissões; Redis pode guardar tokens com TTL |
+| **Admissão** | Fila de espera, emissão e validação de tokens temporários e limite de entrada no checkout | Estado da fila e admissões no PostgreSQL |
 | **Reservas** | Inventário de assentos, aquisição atômica, confirmação, liberação e expiração | Assentos e reservas |
 | **Pedidos** | Criação e consulta de pedidos; coordenação da SAGA | Pedidos, etapas da SAGA e Outbox |
 | **Pagamentos** | Pagamento simulado, idempotência de cobrança e estorno | Tentativas, cobranças e estornos |
@@ -188,7 +188,9 @@ Resposta quando admitido:
 }
 ```
 
-O token é temporário. O Redis pode armazená-lo com TTL, mas a regra de admissão e sua validade devem ser verificadas pelo serviço responsável. O token não substitui a reserva e não garante a disponibilidade de assentos.
+A fila usa a ordem de chegada. Enquanto houver capacidade, a próxima entrada pode receber um token ao consultar a fila. A resposta à solicitação inicial também pode vir com `ADMITTED`. Uma entrada abandonada expira após 60 segundos sem consulta. Ao expirar, o estado passa a `EXPIRED` e a resposta omite o token.
+
+O token é opaco, vale por 10 minutos e dá direito a uma reserva ativa por vez. A reserva não pode vencer depois do token. O pedido deve reapresentar o token usado na reserva. Para recuperar uma solicitação de admissão após falha de rede, reenvie o mesmo corpo com o mesmo `Idempotency-Key`.
 
 ### 4.3 Reservas
 

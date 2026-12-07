@@ -1,4 +1,5 @@
-import { envelope, notFound } from '../../shared/contracts.js';
+import { createHash } from 'node:crypto';
+import { envelope, fail, notFound } from '../../shared/contracts.js';
 import { enqueue } from '../shared/messages.mjs';
 import { iso } from '../shared/pg.mjs';
 
@@ -6,10 +7,15 @@ const reservationColumns = `
   reservation_id AS "reservationId", username, items, status, amount_cents AS "amountCents",
   expires_at AS "expiresAt", confirmed_at AS "confirmedAt", released_at AS "releasedAt",
   release_reason AS "releaseReason", expired_at AS "expiredAt", cancelled_at AS "cancelledAt",
-  cancellation_reason AS "cancellationReason", order_id AS "orderId"
+  cancellation_reason AS "cancellationReason", order_id AS "orderId",
+  admission_token_hash AS "admissionTokenHash"
 `;
 
-export async function readReservation(client, reservationId, lock = false) {
+export function hashAdmissionToken(token) {
+  return createHash('sha256').update(token.toLowerCase()).digest('hex');
+}
+
+export async function readReservation(client, reservationId, lock = false, admissionToken) {
   const { rows } = await client.query(
     `SELECT ${reservationColumns} FROM reservations WHERE reservation_id = $1 ${lock ? 'FOR UPDATE' : ''}`,
     [reservationId],
@@ -19,6 +25,14 @@ export async function readReservation(client, reservationId, lock = false) {
 
   if (!row) {
     return notFound();
+  }
+
+  if (
+    admissionToken &&
+    row.admissionTokenHash &&
+    hashAdmissionToken(admissionToken) !== row.admissionTokenHash
+  ) {
+    fail(403, 'ADMISSION_REQUIRED', 'Use a mesma admissão que criou a reserva.');
   }
 
   return {

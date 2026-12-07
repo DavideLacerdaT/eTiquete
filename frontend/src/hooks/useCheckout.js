@@ -30,13 +30,12 @@ export function useCheckout({ initialEvent, events, onComplete }) {
   const [expired, setExpired] = useState(false);
   const [reservationUncertain, setReservationUncertain] = useState(false);
   const [orderUncertain, setOrderUncertain] = useState(false);
-  const [needsAdmission, setNeedsAdmission] = useState(false);
   const [purchaseContext] = useState(newContext);
+  const admissionAttempt = useRef(null);
   const reserveAttempt = useRef(null);
   const orderContext = useRef(newContext(purchaseContext.correlationId));
   const pendingWrite = useRef(false);
   const submitted = useRef(false);
-  const admissionPurpose = useRef('reservation');
   const mounted = useRef(true);
 
   const event = events.find((item) => item.eventId === eventId) || initialEvent;
@@ -146,6 +145,10 @@ export function useCheckout({ initialEvent, events, onComplete }) {
         reserveAttempt.current = null;
         setReservationUncertain(false);
 
+        if (failure.code === 'ADMISSION_REQUIRED') {
+          admissionAttempt.current = null;
+        }
+
         if (failure.code === 'SEAT_UNAVAILABLE') {
           seatResource.retry();
         }
@@ -156,15 +159,11 @@ export function useCheckout({ initialEvent, events, onComplete }) {
     }
   }
 
-  async function sendOrder(token) {
+  async function sendOrder() {
     if (!orderUncertain && Date.parse(reservation.expiresAt) <= Date.now()) {
       setExpired(true);
       setStage('held');
       return;
-    }
-
-    if (token) {
-      orderContext.current.admissionToken = token;
     }
 
     try {
@@ -184,7 +183,6 @@ export function useCheckout({ initialEvent, events, onComplete }) {
 
       submitted.current = true;
       setOrderUncertain(false);
-      setNeedsAdmission(false);
       setCustomer(reservation.username);
       setCreatedOrder(result);
       setStage('order');
@@ -193,37 +191,29 @@ export function useCheckout({ initialEvent, events, onComplete }) {
       setOrderUncertain(uncertainResult(failure));
       setStage('held');
 
-      if (failure.code === 'RESERVATION_EXPIRED') {
+      if (['RESERVATION_EXPIRED', 'ADMISSION_REQUIRED'].includes(failure.code)) {
         setExpired(true);
-      }
-
-      if (failure.code === 'ADMISSION_REQUIRED') {
-        setNeedsAdmission(true);
-        // A recusa explícita não criou um pedido; a nova admissão inicia outra tentativa.
-        orderContext.current = newContext(purchaseContext.correlationId);
       }
 
       throw failure;
     }
   }
 
-  async function finishAdmission(result) {
-    if (admissionPurpose.current === 'order') {
-      await sendOrder(result.token);
-    } else {
-      await holdSeats(result.token);
-    }
-  }
-
-  async function requestAdmission(purpose) {
-    admissionPurpose.current = purpose;
+  async function requestAdmission() {
     const first = cart[0];
     const chosenEvent = events.find((item) =>
       item.sessions.some((session) => session.sessionId === first.sessionId),
     );
+    if (admissionAttempt.current?.sessionId !== first.sessionId) {
+      admissionAttempt.current = {
+        sessionId: first.sessionId,
+        context: newContext(purchaseContext.correlationId),
+      };
+    }
+
     const result = await admissions.create(
       { eventId: chosenEvent.eventId, sessionId: first.sessionId },
-      { context: purchaseContext },
+      { context: admissionAttempt.current.context },
     );
 
     if (!mounted.current) {
@@ -233,10 +223,11 @@ export function useCheckout({ initialEvent, events, onComplete }) {
     setAdmission(result);
 
     if (result.status === 'ADMITTED') {
-      await finishAdmission(result);
+      await holdSeats(result.token);
     } else if (result.status === 'WAITING') {
       setStage('waiting');
     } else {
+      admissionAttempt.current = null;
       throw new Error('Sua admissão expirou. Entre na fila novamente.');
     }
   }
@@ -264,12 +255,13 @@ export function useCheckout({ initialEvent, events, onComplete }) {
         setAdmission(result);
 
         if (result.status === 'ADMITTED') {
-          await write(() => finishAdmission(result));
+          await write(() => holdSeats(result.token));
           return;
         }
 
         if (result.status === 'EXPIRED') {
-          setStage(admissionPurpose.current === 'order' ? 'held' : 'select');
+          admissionAttempt.current = null;
+          setStage('select');
           setError(new Error('Sua admissão expirou. Entre na fila novamente.'));
           return;
         }
@@ -325,7 +317,7 @@ export function useCheckout({ initialEvent, events, onComplete }) {
       return;
     }
 
-    return write(() => (reserveAttempt.current ? holdSeats() : requestAdmission('reservation')));
+    return write(() => (reserveAttempt.current ? holdSeats() : requestAdmission()));
   }
 
   function submitOrder() {
@@ -333,7 +325,7 @@ export function useCheckout({ initialEvent, events, onComplete }) {
       return;
     }
 
-    return write(() => (needsAdmission ? requestAdmission('order') : sendOrder()));
+    return write(sendOrder);
   }
 
   function selectEvent(nextEventId) {
@@ -378,7 +370,7 @@ export function useCheckout({ initialEvent, events, onComplete }) {
     setAdmission(null);
     setError(null);
     setCart([]);
-    setNeedsAdmission(false);
+    admissionAttempt.current = null;
     seatResource.retry();
     reserveAttempt.current = null;
     orderContext.current = newContext(purchaseContext.correlationId);
@@ -404,7 +396,6 @@ export function useCheckout({ initialEvent, events, onComplete }) {
     expired,
     reservationUncertain,
     orderUncertain,
-    needsAdmission,
     seatError: seatResource.error,
     selectEvent,
     selectSession,

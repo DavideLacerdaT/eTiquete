@@ -6,7 +6,9 @@
     "waiting": {
       "admissionTokenId": "00000010-0000-4000-8000-000000000001",
       "status": "WAITING",
-      "position": 8,
+      "eventId": "00000001-0000-4000-8000-000000000001",
+      "sessionId": "00000002-0000-4000-8000-000000000001",
+      "position": 1,
       "estimatedWaitSeconds": 8
     },
     "admitted": {
@@ -14,8 +16,14 @@
       "eventId": "00000001-0000-4000-8000-000000000001",
       "sessionId": "00000002-0000-4000-8000-000000000001",
       "status": "ADMITTED",
-      "token": "fixture-admission-token",
+      "token": "00000010-0000-4000-8000-000000000002",
       "expiresAt": "2026-11-19T15:10:00Z"
+    },
+    "expired": {
+      "admissionTokenId": "00000010-0000-4000-8000-000000000001",
+      "eventId": "00000001-0000-4000-8000-000000000001",
+      "sessionId": "00000002-0000-4000-8000-000000000001",
+      "status": "EXPIRED"
     }
   },
   "examples": [
@@ -45,7 +53,7 @@
           "eventId": "00000001-0000-4000-8000-000000000001",
           "sessionId": "00000002-0000-4000-8000-000000000001",
           "status": "ADMITTED",
-          "token": "fixture-admission-token",
+          "token": "00000010-0000-4000-8000-000000000002",
           "expiresAt": "2026-11-19T15:10:00Z"
         }
       },
@@ -56,6 +64,17 @@
             "error": {
               "code": "VALIDATION_ERROR",
               "message": "Revise os campos informados.",
+              "details": {},
+              "correlationId": "00000009-0000-4000-8000-000000000001"
+            }
+          }
+        },
+        {
+          "status": 409,
+          "body": {
+            "error": {
+              "code": "IDEMPOTENCY_KEY_REUSED",
+              "message": "Esta chave já foi usada com outro conteúdo.",
               "details": {},
               "correlationId": "00000009-0000-4000-8000-000000000001"
             }
@@ -86,7 +105,7 @@
           "eventId": "00000001-0000-4000-8000-000000000001",
           "sessionId": "00000002-0000-4000-8000-000000000001",
           "status": "ADMITTED",
-          "token": "fixture-admission-token",
+          "token": "00000010-0000-4000-8000-000000000002",
           "expiresAt": "2026-11-19T15:10:00Z"
         }
       },
@@ -114,7 +133,7 @@
           "Idempotency-Key": "00000009-0000-4000-8000-000000000002",
           "X-Admission-Token": "fixture-admission-token"
         },
-        "body": { "token": "fixture-admission-token" }
+        "body": { "token": "00000010-0000-4000-8000-000000000002" }
       },
       "response": {
         "status": 200,
@@ -128,7 +147,7 @@
           "eventId": "00000001-0000-4000-8000-000000000001",
           "sessionId": "00000002-0000-4000-8000-000000000001",
           "status": "ADMITTED",
-          "token": "fixture-admission-token",
+          "token": "00000010-0000-4000-8000-000000000002",
           "expiresAt": "2026-11-19T15:10:00Z"
         }
       },

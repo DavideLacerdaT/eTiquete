@@ -122,7 +122,7 @@ O cliente não faz retries automáticos de escritas. Erros contratuais preservam
 
 1. Consulte evento e sessões; carregue o mapa com `GET /sessions/{sessionId}/seats`.
 2. Selecione até dois lugares, inclusive entre sessões. Preços de exibição usam centavos.
-3. Envie `POST /admissions` com `{ eventId, sessionId }`. A resposta é `202`.
+3. Envie `POST /admissions` com `{ eventId, sessionId }`. A resposta é `202`, com `WAITING` ou `ADMITTED`. Reutilize a chave após falha de rede; gere outra quando a admissão expirar.
 4. Enquanto `WAITING`, consulte `GET /admissions/{admissionTokenId}`. Só continue após `ADMITTED`.
 5. Envie `POST /reservations` com `{ username, items, expiresInSeconds: 600 }`, idempotência e token. Espere `201` e `HELD`.
 6. Após confirmação do usuário, envie `POST /orders` com `{ reservationId, username, items, paymentMethod: 'SIMULATED' }`, token e outra chave de idempotência. Espere `202`.
@@ -136,7 +136,7 @@ O frontend **não** confirma/libera reservas, cria pagamentos, solicita estornos
 - O mapa usa os setores e as fileiras retornados pelo contrato, com estados de carregamento, vazio, indisponibilidade e erro. Atualizar o mapa remove escolhas que deixaram de estar disponíveis naquela sessão. O carrinho identifica cada lugar por `(sessionId, seatId)` e mostra a data da sessão.
 - Uma compra pode continuar com o evento escolhido quando a consulta complementar de outros eventos falha. Essa falha tem recuperação própria e não reinicia a seleção.
 - Durante uma escrita, os controles de edição e fechamento ficam bloqueados. Uma resposta incerta de reserva mantém corpo, token, correlação e chave; “Verificar reserva” repete essa operação antes de permitir alterações.
-- “Verificar pedido” também conserva a tentativa após timeout, mesmo se o contador vencer enquanto a resposta está em dúvida. A interface só permite começar outra reserva após uma resposta definitiva de expiração. Uma recusa explícita de admissão permite renovar a entrada para a reserva vigente.
+- “Verificar pedido” também conserva a tentativa após timeout, mesmo se o contador vencer enquanto a resposta está em dúvida. A interface permite recomeçar a seleção após uma resposta definitiva de expiração ou de recusa da admissão. A reserva está vinculada ao token que a criou.
 - O estado de `GET /orders/{orderId}` é apresentado independentemente da timeline e do pagamento. Falhas complementares têm recuperação própria e não interrompem o polling de um pedido em processamento. Falha da consulta principal conserva o último estado conhecido e oferece nova tentativa.
 - O polling para em `CONFIRMED`, `CANCELLED`, `FAILED` ou `MANUAL_INTERVENTION`; neste último caso há uma ação de atualização manual. A tela distingue recusa, falha definitiva e estorno pendente. Não apresenta ingresso confirmado apenas por haver pagamento aprovado.
 - Cancelar exige revisão do valor. A resposta `202` atualiza imediatamente a situação; leituras anteriores são descartadas. Se a resposta se perder, a interface consulta o pedido e conserva a chave para uma eventual repetição. `CANCELLED` só aparece quando retornado pelo serviço.

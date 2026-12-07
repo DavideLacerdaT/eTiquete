@@ -99,6 +99,14 @@ services:
       <<: *dependencies
       SERVICE_NAME: admissions
       MOCK_BASE_URL: http://mock-hub:3090
+      ADMISSIONS_DATABASE_URL: ${ADMISSIONS_DATABASE_URL:-}
+      ADMISSIONS_MAX_ACTIVE: ${ADMISSIONS_MAX_ACTIVE:-50}
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-etiquete}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports: ['127.0.0.1:3012:3012']
 
   reservations:

@@ -22,6 +22,11 @@ ALTER TABLE reservations ADD COLUMN IF NOT EXISTS released_at timestamptz;
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS release_reason text;
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS expired_at timestamptz;
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS correlation_id uuid;
+ALTER TABLE reservations ADD COLUMN IF NOT EXISTS admission_id uuid;
+ALTER TABLE reservations ADD COLUMN IF NOT EXISTS admission_token_hash text;
+
+CREATE UNIQUE INDEX IF NOT EXISTS reservations_active_admission_idx
+  ON reservations (admission_id) WHERE status = 'HELD' AND admission_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS seats (
   session_id uuid NOT NULL,

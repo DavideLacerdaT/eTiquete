@@ -43,6 +43,12 @@ if (name === 'catalog' && config.dependencies.catalog.mode === 'live') {
   persistent = await openPostgresCatalog(process.env, config.timeoutMs);
 }
 
+if (name === 'admissions' && config.dependencies.admissions.mode === 'live') {
+  const { openPostgresAdmissions } = await import('./admissions/postgres.mjs');
+
+  persistent = await openPostgresAdmissions(process.env, config.timeoutMs, deps);
+}
+
 if (name === 'reservations' && config.dependencies.reservations.mode === 'live') {
   const { openPostgresReservations } = await import('./reservations/postgres.mjs');
 

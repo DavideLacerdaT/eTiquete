@@ -104,6 +104,8 @@ O primeiro comando formata o código; o segundo apenas verifica. Dependências, 
 | Variável | Valores / significado |
 |---|---|
 | `DATA_MODE` | `mock` ou `live`; padrão dos adaptadores |
+| `ADMISSIONS_DATABASE_URL` | Conexão PostgreSQL exclusiva de Admissão. O banco padrão é `admissions`. |
+| `ADMISSIONS_MAX_ACTIVE` | Limite global de tokens ativos no checkout live. Padrão de 50. |
 | `CATALOG_MODE`, `ADMISSIONS_MODE`, `RESERVATIONS_MODE`, `ORDERS_MODE`, `PAYMENTS_MODE`, `NOTIFICATIONS_MODE` | Sobrescrevem o padrão para cada dependência |
 | `<SERVICE>_URL` | Base HTTP do serviço, sem `/api/v1` |
 | `MOCK_BASE_URL` | Hub comum, sem `/api/v1`; omitir no próprio hub |
@@ -113,7 +115,7 @@ O primeiro comando formata o código; o segundo apenas verifica. Dependências, 
 | `KAFKA_BROKERS` | Lista separada por vírgulas |
 | `SERVICE_NAME`, `PORT`, `HOST` | Domínio e bind do processo |
 
-“Live” significa **comunicação real com o endpoint/broker configurado**. Catálogo, Reservas, Pedidos, Pagamentos e Notificações usam PostgreSQL exclusivo quando seus próprios modos são `live`. Admissão usa o simulador em memória. Erro real retorna `503 DEPENDENCY_UNAVAILABLE`; nunca há fallback para um sucesso fictício.
+“Live” significa **comunicação real com o endpoint/broker configurado**. Catálogo, Admissão, Reservas, Pedidos, Pagamentos e Notificações usam PostgreSQL exclusivo quando seus próprios modos são `live`. Erro real retorna `503 DEPENDENCY_UNAVAILABLE`; nunca há fallback para um sucesso fictício.
 
 ### Um serviço por vez
 
@@ -254,6 +256,8 @@ O documento-base é proposta e contém pontos ainda incompatíveis entre si. A i
 
 - `GET /orders` e `GET /reservations`: extensões de listagem para painel/laboratório. Retornam paginação padrão e aceitam `username`. Não representam autenticação; o protótipo é uma conta de demonstração.
 - Eventos retornam título, descrição, categoria, local, sessões, faixa etária, preço mínimo e metadados visuais. `amountCents` da reserva é calculado pelo inventário; o pedido não confia em preço enviado pelo cliente.
+- A Admissão libera o próximo da fila FIFO conforme ele consulta sua posição e há capacidade. O token ocupa uma vaga por até 10 minutos e uma entrada em espera expira após 60 segundos sem consulta. O polling atual é de 1,2 segundo. Reenvie a mesma chave de idempotência para recuperar uma solicitação durante sua janela de retenção de 24 horas após o vencimento. Use uma nova chave para entrar novamente na fila.
+- Instalações Compose com volume PostgreSQL existente precisam criar o banco de Admissão uma vez com `docker compose exec postgres createdb -U etiquete admissions`, ajustando o usuário para o valor de `POSTGRES_USER`. Volumes novos já recebem o banco na inicialização.
 - `POST /admissions/validate` recebe `{ token }`. A resposta inclui `valid`, sessão e expiração. Para uma compra de múltiplas sessões, o token cobre a entrada no checkout e deve corresponder a uma das sessões. Validar essa política com a equipe.
 - `reservation.cancel` / `reservation.cancelled`: extensão para marcar ingressos de uma reserva CONFIRMED como cancelados **após** refund. Mantém status terminal CONFIRMED, adiciona `cancelledAt`, e não libera inventário para revenda automática.
 - Contratos Kafka de reservas passam a transportar o objeto completo com `items`; esse formato cobre múltiplas sessões. O documento-base ainda exemplifica alguns eventos com `sessionId`/`seatIds` planos. Alinhar essa extensão antes da integração com implementações externas.
@@ -274,4 +278,4 @@ Os testes executam contratos, limite de ingressos, aquisição concorrente em um
 
 Kafka real e Docker precisam de daemon/broker disponíveis. O adaptador de desenvolvimento usado por Reservas valida envelopes, publica com chave de agregado, deduplica comandos em memória e só confirma offsets após tratar/publicar o resultado. Mensagens inválidas vão a DLQ. Falhas de negócio respondem evento de erro. Nesse adaptador permanecem pendentes persistência transacional de Inbox/Outbox, três retries de negócio com backoff/DLQ de esgotamento, retenção de sete dias, recuperação após reinício ou isolamento de réplicas. Não usar essa base como implementação de produção.
 
-Também permanecem para implementação: autenticação/autorização, proteção das operações internas de confirmar/liberar, rate limiting/circuit breaker persistente, persistência de Admissão e observabilidade. O backend anterior permanece independente e não deve ser usado como prova de compatibilidade com `/api/v1`.
+Também permanecem para implementação: autenticação/autorização, proteção das operações internas de confirmar/liberar, rate limiting/circuit breaker persistente e observabilidade. O backend anterior permanece independente e não deve ser usado como prova de compatibilidade com `/api/v1`.

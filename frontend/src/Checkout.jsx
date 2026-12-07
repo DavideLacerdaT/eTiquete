@@ -17,18 +17,33 @@ function dialogTitle(stage, order) {
   return order?.status === 'CONFIRMED' ? 'Você tem um encontro marcado.' : 'Acompanhe sua compra';
 }
 
-export default function Checkout({ initialEvent, events, onClose, onComplete, catalogError, retryCatalog }) {
+export default function Checkout({
+  initialEvent,
+  events,
+  onClose,
+  onComplete,
+  catalogError,
+  retryCatalog,
+}) {
   const checkout = useCheckout({ initialEvent, events, onComplete });
 
   const { stage, order, error } = checkout;
 
   return (
-    <Dialog title={dialogTitle(stage, order)} onClose={onClose} dismissible={!checkout.busy} focusKey={stage} wide>
+    <Dialog
+      title={dialogTitle(stage, order)}
+      onClose={onClose}
+      dismissible={!checkout.busy}
+      focusKey={stage}
+      wide
+    >
       <Steps step={STEP_INDEX[stage]} />
 
       <ErrorNotice error={error} />
 
-      {stage === 'select' && <ErrorNotice error={catalogError} retry={checkout.locked ? undefined : retryCatalog} />}
+      {stage === 'select' && (
+        <ErrorNotice error={catalogError} retry={checkout.locked ? undefined : retryCatalog} />
+      )}
 
       {stage === 'select' && (
         <SeatSelection
@@ -63,7 +78,6 @@ export default function Checkout({ initialEvent, events, onClose, onComplete, ca
           expired={checkout.expired}
           busy={checkout.busy}
           uncertain={checkout.orderUncertain}
-          needsAdmission={checkout.needsAdmission}
           onExpire={checkout.markExpired}
           onRestart={checkout.restartSelection}
           onPay={checkout.submitOrder}

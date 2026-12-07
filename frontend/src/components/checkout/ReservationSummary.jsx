@@ -8,7 +8,6 @@ export default function ReservationSummary({
   expired,
   busy,
   uncertain,
-  needsAdmission,
   onExpire,
   onRestart,
   onPay,
@@ -22,13 +21,10 @@ export default function ReservationSummary({
     description = 'Escolha seus assentos novamente para continuar.';
   }
 
-  if (needsAdmission) {
-    action = 'Renovar entrada e pagar';
-  }
-
   if (uncertain) {
     title = 'Vamos verificar seu pedido.';
-    description = 'A resposta do pedido não chegou. Verifique a mesma tentativa, mesmo após o prazo, para evitar uma segunda compra.';
+    description =
+      'A resposta do pedido não chegou. Verifique a mesma tentativa, mesmo após o prazo, para evitar uma segunda compra.';
     action = 'Verificar pedido';
   }
 
