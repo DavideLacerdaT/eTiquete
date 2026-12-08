@@ -1,0 +1,16 @@
+[Unit]
+Description=eTiquete: verifica novas releases a cada 60 segundos
+
+[Timer]
+# Primeira verificação 2 minutos após o boot (Docker e rede prontos) ou 10 s após
+# habilitar o timer; depois a cada
+# 60 s contados do início da execução anterior. Um serviço oneshot ainda em execução
+# não é iniciado de novo; o flock do script cobre execuções manuais simultâneas.
+OnBootSec=2min
+OnActiveSec=10s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=etiquete-deploy.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,370 @@
+# Produção em uma única EC2 (2 vCPUs, 8 GiB). Não há build aqui: toda imagem chega
+# fixada por digest em release.env, gerado pelo scripts/deploy.sh a partir do manifesto
+# da GitHub Release. Uso manual:
+#   docker compose -p etiquete --env-file .env.production --env-file release.env \
+#     -f docker-compose.prod.yml ps
+# Apenas o NGINX publica porta. Bancos, Kafka, Redis e domínios ficam na rede `internal`,
+# que não tem rota para fora do host.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+x-domain-service: &domain-service
+  image: ${SERVICES_IMAGE:?SERVICES_IMAGE vem do manifesto da release}
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  networks:
+    - internal
+  logging: *logging
+  deploy:
+    resources:
+      limits:
+        cpus: '0.35'
+        memory: 256M
+  healthcheck:
+    # /health consulta o PostgreSQL do domínio; falha se o banco não responder.
+    test: ['CMD-SHELL', 'wget -q -O /dev/null "http://127.0.0.1:$$PORT/health"']
+    interval: 15s
+    timeout: 5s
+    retries: 5
+    start_period: 60s
+  depends_on: &domain-dependencies
+    postgres:
+      condition: service_healthy
+    kafka:
+      condition: service_healthy
+
+x-live-dependencies: &live-dependencies
+  NODE_ENV: production
+  HOST: 0.0.0.0
+  DATA_MODE: live
+  DEPENDENCY_TIMEOUT_MS: ${DEPENDENCY_TIMEOUT_MS:-15000}
+  KAFKA_BROKERS: kafka:9092
+  PGHOST: postgres
+  CATALOG_MODE: live
+  CATALOG_URL: http://catalog:3011
+  ADMISSIONS_MODE: live
+  ADMISSIONS_URL: http://admissions:3012
+  RESERVATIONS_MODE: live
+  RESERVATIONS_URL: http://reservations:3013
+  ORDERS_MODE: live
+  ORDERS_URL: http://orders:3014
+  PAYMENTS_MODE: live
+  PAYMENTS_URL: http://payments:3015
+  NOTIFICATIONS_MODE: live
+  NOTIFICATIONS_URL: http://notifications:3016
+
+services:
+  nginx:
+    image: ${NGINX_IMAGE:?NGINX_IMAGE vem do manifesto da release}
+    restart: unless-stopped
+    ports:
+      - '${HTTP_PORT:-80}:80'
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/production.conf:/etc/nginx/etiquete/production.conf:ro
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    networks:
+      - edge
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/health']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?FRONTEND_IMAGE vem do manifesto da release}
+    restart: unless-stopped
+    networks:
+      - edge
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE vem do manifesto da release}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - edge
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:3000/health']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  gateway:
+    <<: *domain-service
+    command: ['node', 'services/gateway/server.mjs']
+    environment:
+      <<: *live-dependencies
+      PORT: 3001
+    # O Gateway faz somente HTTP síncrono; comandos da SAGA saem dos domínios via Kafka.
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null "http://127.0.0.1:$$PORT/health"']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - edge
+      - internal
+    depends_on:
+      catalog:
+        condition: service_healthy
+      admissions:
+        condition: service_healthy
+      reservations:
+        condition: service_healthy
+      orders:
+        condition: service_healthy
+      payments:
+        condition: service_healthy
+      notifications:
+        condition: service_healthy
+
+  catalog:
+    <<: *domain-service
+    command: ['node', 'services/server.mjs', 'catalog']
+    environment:
+      <<: *live-dependencies
+      MESSAGING_MODE: kafka
+      SERVICE_NAME: catalog
+      PORT: 3011
+      PGUSER: catalog_app
+      PGPASSWORD: ${CATALOG_PASSWORD:?defina CATALOG_PASSWORD}
+      CATALOG_REDIS_URL: redis://redis:6379
+      CATALOG_CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS:-60}
+      CATALOG_SEED_DEMO: ${CATALOG_SEED_DEMO:-false}
+    depends_on:
+      <<: *domain-dependencies
+      redis:
+        condition: service_healthy
+
+  admissions:
+    <<: *domain-service
+    command: ['node', 'services/server.mjs', 'admissions']
+    environment:
+      <<: *live-dependencies
+      MESSAGING_MODE: kafka
+      SERVICE_NAME: admissions
+      PORT: 3012
+      PGUSER: admissions_app
+      PGPASSWORD: ${ADMISSIONS_PASSWORD:?defina ADMISSIONS_PASSWORD}
+      ADMISSIONS_MAX_ACTIVE: ${ADMISSIONS_MAX_ACTIVE:-50}
+
+  reservations:
+    <<: *domain-service
+    command: ['node', 'services/server.mjs', 'reservations']
+    environment:
+      <<: *live-dependencies
+      MESSAGING_MODE: kafka
+      SERVICE_NAME: reservations
+      PORT: 3013
+      PGUSER: reservations_app
+      PGPASSWORD: ${RESERVATIONS_PASSWORD:?defina RESERVATIONS_PASSWORD}
+      RESERVATIONS_SEED_DEMO: ${RESERVATIONS_SEED_DEMO:-false}
+
+  orders:
+    <<: *domain-service
+    command: ['node', 'services/server.mjs', 'orders']
+    environment:
+      <<: *live-dependencies
+      MESSAGING_MODE: kafka
+      SERVICE_NAME: orders
+      PORT: 3014
+      PGUSER: orders_app
+      PGPASSWORD: ${ORDERS_PASSWORD:?defina ORDERS_PASSWORD}
+      ORDERS_SEED_DEMO: ${ORDERS_SEED_DEMO:-false}
+
+  payments:
+    <<: *domain-service
+    command: ['node', 'services/server.mjs', 'payments']
+    environment:
+      <<: *live-dependencies
+      MESSAGING_MODE: kafka
+      SERVICE_NAME: payments
+      PORT: 3015
+      PGUSER: payments_app
+      PGPASSWORD: ${PAYMENTS_PASSWORD:?defina PAYMENTS_PASSWORD}
+      PAYMENTS_SEED_DEMO: ${PAYMENTS_SEED_DEMO:-false}
+
+  notifications:
+    <<: *domain-service
+    command: ['node', 'services/server.mjs', 'notifications']
+    environment:
+      <<: *live-dependencies
+      MESSAGING_MODE: kafka
+      SERVICE_NAME: notifications
+      PORT: 3016
+      PGUSER: notifications_app
+      PGPASSWORD: ${NOTIFICATIONS_PASSWORD:?defina NOTIFICATIONS_PASSWORD}
+      NOTIFICATIONS_SEED_DEMO: ${NOTIFICATIONS_SEED_DEMO:-false}
+
+  postgres:
+    image: ${POSTGRES_IMAGE:?POSTGRES_IMAGE vem do manifesto da release}
+    restart: unless-stopped
+    command: ['postgres', '-c', 'max_connections=100', '-c', 'shared_buffers=256MB']
+    shm_size: 128m
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-etiquete}
+      # Lidas apenas pelo init em volume vazio para criar uma role por domínio.
+      CATALOG_PASSWORD: ${CATALOG_PASSWORD:?defina CATALOG_PASSWORD}
+      ADMISSIONS_PASSWORD: ${ADMISSIONS_PASSWORD:?defina ADMISSIONS_PASSWORD}
+      RESERVATIONS_PASSWORD: ${RESERVATIONS_PASSWORD:?defina RESERVATIONS_PASSWORD}
+      ORDERS_PASSWORD: ${ORDERS_PASSWORD:?defina ORDERS_PASSWORD}
+      PAYMENTS_PASSWORD: ${PAYMENTS_PASSWORD:?defina PAYMENTS_PASSWORD}
+      NOTIFICATIONS_PASSWORD: ${NOTIFICATIONS_PASSWORD:?defina NOTIFICATIONS_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init/01-databases.sql:/docker-entrypoint-initdb.d/01-databases.sql:ro
+      - ./docker/postgres/production-roles.sh:/docker-entrypoint-initdb.d/02-roles.sh:ro
+    networks:
+      - internal
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 1024M
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  kafka:
+    image: ${KAFKA_IMAGE:?KAFKA_IMAGE vem do manifesto da release}
+    restart: unless-stopped
+    hostname: kafka
+    user: '0:0'
+    # Mesmo ajuste de permissão do Compose de desenvolvimento; o broker roda como appuser.
+    entrypoint:
+      - /__cacert_entrypoint.sh
+      - bash
+      - -c
+      - mkdir -p /tmp/kraft-combined-logs && chown -R appuser:appuser /tmp/kraft-combined-logs && exec su -s /bin/bash appuser -c "exec /etc/kafka/docker/run"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT://:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 4
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_RETENTION_HOURS: ${KAFKA_LOG_RETENTION_HOURS:-168}
+      KAFKA_LOG_RETENTION_BYTES: ${KAFKA_LOG_RETENTION_BYTES:-268435456}
+      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms256m -Xmx512m}
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+    volumes:
+      - kafka_data:/tmp/kraft-combined-logs
+    networks:
+      - internal
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1280M
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'KAFKA_HEAP_OPTS="-Xms32m -Xmx96m" /opt/kafka/bin/kafka-cluster.sh api-versions --bootstrap-server kafka:9092 >/dev/null',
+        ]
+      interval: 30s
+      timeout: 20s
+      retries: 10
+      start_period: 60s
+
+  redis:
+    image: ${REDIS_IMAGE:?REDIS_IMAGE vem do manifesto da release}
+    restart: unless-stopped
+    # Somente cache do Catálogo: sem persistência em disco; o Catálogo repovoa as chaves.
+    command:
+      [
+        'redis-server',
+        '--save',
+        '',
+        '--appendonly',
+        'no',
+        '--maxmemory',
+        '${REDIS_MAXMEMORY:-64mb}',
+        '--maxmemory-policy',
+        'allkeys-lru',
+      ]
+    networks:
+      - internal
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  postgres_data:
+  kafka_data:
+
+networks:
+  # Recebe o tráfego do NGINX. Frontend, backend legado e Gateway ficam aqui.
+  edge:
+    driver: bridge
+  # Sem saída para a Internet e sem portas publicadas.
+  internal:
+    driver: bridge
+    internal: true

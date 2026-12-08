@@ -119,9 +119,9 @@ async function insertHold(client, { body, context, ttl, selected, admission }) {
 
   const inserted = await client.query(
     `INSERT INTO reservations
-     (reservation_id, username, items, status, amount_cents, expires_at, admission_id,
+     (reservation_id, username, items, status, amount_cents, created_at, expires_at, admission_id,
        admission_token_hash, order_id, correlation_id)
-     SELECT $1::uuid, $2::text, $3::jsonb, 'HELD', $4::integer,
+     SELECT $1::uuid, $2::text, $3::jsonb, 'HELD', $4::integer, statement_timestamp(),
        LEAST(statement_timestamp() + $5::integer * interval '1 second', $6::timestamptz),
        $7::uuid, $8::text, $9::uuid, $10::uuid
      WHERE $6::timestamptz IS NULL OR $6::timestamptz > statement_timestamp()`,

@@ -1,0 +1,12 @@
+[Unit]
+Description=eTiquete: backup diário do PostgreSQL
+
+[Timer]
+# 06:15 UTC = 03:15 em America/Bahia.
+OnCalendar=*-*-* 06:15:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+Unit=etiquete-backup.service
+
+[Install]
+WantedBy=timers.target

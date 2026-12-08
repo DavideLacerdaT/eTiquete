@@ -32,6 +32,7 @@ Estão no repositório e sobem no Compose ou no workflow.
 |---|---|
 | Node.js + React | Desenvolvimento dos microsserviços e da interface web. |
 | PostgreSQL | Banco de dados relacional, com persistência exclusiva por serviço. |
+| Redis | Cache do Catálogo em modo live. O uso na fila de espera continua planejado. |
 | Kafka | Barramento de mensagens para comunicação assíncrona entre os serviços da SAGA. |
 | Docker Compose | Execução e integração dos serviços e suas dependências em contêineres. |
 | GitHub Actions | Automação de verificações, testes e builds. |
@@ -42,7 +43,6 @@ Não há serviço, teste ou dashboard correspondente no repositório. O Compose 
 
 | Tecnologia | Descrição |
 |---|---|
-| Redis | Cache do Catálogo em modo live. Uso para tokens da fila de espera planejado. |
 | Testcontainers | Testes de integração com dependências reais em contêineres. |
 | Prometheus | Coleta e armazenamento de métricas dos serviços. |
 | Grafana | Dashboards e visualização de métricas para monitoramento. |
@@ -70,7 +70,7 @@ Cada microsserviço pode executar sozinho (`pnpm dev:service orders`, por exempl
 - [Exemplos estáticos por microsserviço](mocks/contracts/)
 - [Regras obrigatórias de contribuição](AGENTS.md)
 
-`pnpm format` padroniza a apresentação do código e `pnpm format:check` confere a formatação. `pnpm test` verifica os contratos e fluxos; `pnpm build` gera `frontend/dist`. Catálogo, Reservas, Pedidos, Pagamentos e Notificações usam PostgreSQL no modo `live`. Pagamentos e Notificações processam mensagens com Inbox e Outbox transacionais. Admissão usa memória. Autenticação e recuperação integral da SAGA continuam pendentes.
+`pnpm format` padroniza a apresentação do código e `pnpm format:check` confere a formatação. `pnpm test` verifica os contratos e fluxos; `pnpm build` gera `frontend/dist`. Os seis domínios, incluindo Admissão, usam PostgreSQL no modo `live`. Pagamentos e Notificações processam mensagens com Inbox e Outbox transacionais. Autenticação e recuperação integral da SAGA continuam pendentes.
 
 ### Contêineres
 
@@ -154,11 +154,13 @@ Herick José de Freitas (interface e gateway), Davi de Lacerda Teixeira (catálo
 
 Em desenvolvimento.
 
-## GitHub Actions
+## Deploy na AWS
 
-O workflow [`deploy.yml`](.github/workflows/deploy.yml) executa testes de contratos, build do frontend, validação do Compose, construção das imagens e smoke check da API v1 e da página em um runner do GitHub Actions. Não há deploy automático para servidor neste momento.
+A produção usa uma única EC2 (Ubuntu 24.04, amd64, 2 vCPUs, 8 GiB) com Docker Compose. O NGINX é a única porta pública. Gateway, os seis domínios, PostgreSQL, Kafka e Redis ficam numa rede Docker interna.
 
-As imagens locais estão definidas no [`docker-compose.yml`](docker-compose.yml). PostgreSQL, Kafka e Nginx utilizam imagens oficiais do Docker Hub.
+O workflow [`deploy.yml`](.github/workflows/deploy.yml) testa todo PR. Na `main`, ele publica as imagens `linux/amd64` no GHCR por SHA, testa o Compose de produção com essas imagens e cria uma GitHub Release com um manifesto de digests. Na EC2, um timer do systemd consulta a release a cada 60 segundos e implanta todos os serviços juntos, com backup prévio, health checks e rollback automático. Não há credenciais da AWS nem chaves SSH no GitHub.
+
+Consulte o [guia de deploy, operação e recuperação](docs/DEPLOY_AWS.md), o [Compose de produção](docker-compose.prod.yml) e o [modelo de ambiente](.env.production.example).
 
 ## Declaração de uso de IA
 
