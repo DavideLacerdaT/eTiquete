@@ -1,0 +1,46 @@
+[Unit]
+Description=eTiquete: verifica a última GitHub Release e implanta se houver versão nova
+Documentation=https://github.com/DavideLacerdaT/eTiquete/blob/main/docs/DEPLOY_AWS.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=etiquete-deploy
+Group=etiquete-deploy
+SupplementaryGroups=docker
+ExecStart=/usr/local/bin/etiquete-deploy
+Environment=ETIQUETE_BASE=/opt/etiquete
+Environment=DOCKER_CONFIG=/opt/etiquete/.docker
+Environment=HOME=/opt/etiquete
+# pull + backup + health checks + eventual rollback.
+TimeoutStartSec=30min
+# Logs no journal: journalctl -u etiquete-deploy
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=etiquete-deploy
+Nice=5
+
+# Endurecimento. O acesso ao socket do Docker continua equivalente a root:
+# estas opções limitam o processo do deployer, não o que o daemon Docker executa.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/etiquete
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0027

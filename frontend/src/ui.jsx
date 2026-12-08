@@ -141,7 +141,10 @@ export function Dialog({ title, children, onClose, wide = false, dismissible = t
         return;
       }
 
-      if (!event.shiftKey && (document.activeElement === ref.current || !ref.current.contains(document.activeElement))) {
+      if (
+        !event.shiftKey &&
+        (document.activeElement === ref.current || !ref.current.contains(document.activeElement))
+      ) {
         event.preventDefault();
         first.focus();
         return;

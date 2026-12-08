@@ -15,14 +15,13 @@ export default function CheckoutRoute() {
   const [createdOrder, setCreatedOrder] = useState(null);
   const catalog = useResource(loadEvents);
 
-  const loader = useCallback(
-    (options) => loadEvent(eventId, options),
-    [eventId],
-  );
+  const loader = useCallback((options) => loadEvent(eventId, options), [eventId]);
 
   const resource = useResource(loader);
   const close = useCallback(() => {
-    navigate(createdOrder?.eventId === eventId ? paths.order(createdOrder.orderId) : paths.event(eventId));
+    navigate(
+      createdOrder?.eventId === eventId ? paths.order(createdOrder.orderId) : paths.event(eventId),
+    );
   }, [navigate, eventId, createdOrder]);
 
   const complete = useCallback((orderId) => setCreatedOrder({ eventId, orderId }), [eventId]);
@@ -44,7 +43,12 @@ export default function CheckoutRoute() {
             <Checkout
               key={eventId}
               initialEvent={event}
-              events={[event, ...(catalog.data || []).filter((item) => item.eventId !== eventId && item.sessions.length > 0)]}
+              events={[
+                event,
+                ...(catalog.data || []).filter(
+                  (item) => item.eventId !== eventId && item.sessions.length > 0,
+                ),
+              ]}
               catalogError={catalog.error}
               retryCatalog={catalog.retry}
               onClose={close}
