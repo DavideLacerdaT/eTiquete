@@ -217,6 +217,16 @@ test('expiração libera assento e impede confirmação; confirmação terminal 
     errorCode('RESERVATION_EXPIRED'),
   );
 
+  const compensated = await net.command('reservations', 'reservation.release', {
+    orderId: uuid(),
+    reservationId: reservation.reservationId,
+    reason: 'RESERVATION_EXPIRED',
+  });
+
+  assert.equal(compensated.status, 'EXPIRED');
+
+  assert.equal(net.messages.at(-1).messageType, 'reservation.expired');
+
   assert.equal(
     (await net.api('GET', `/sessions/${id(2, 1)}/seats`)).body.seats[0].status,
     'AVAILABLE',
@@ -235,6 +245,74 @@ test('expiração libera assento e impede confirmação; confirmação terminal 
 
   await assert.rejects(
     net.api('POST', `/reservations/${second.reservation.reservationId}/release`, {}),
+    errorCode('INVALID_STATE_TRANSITION'),
+  );
+});
+
+test('compensação libera a reserva uma vez e confirmação mantém o assento vendido', async () => {
+  let clock = Date.now();
+
+  const net = createMockNetwork({ now: () => clock });
+
+  const first = (await reserve(net)).reservation;
+
+  const release = {
+    orderId: uuid(),
+    reservationId: first.reservationId,
+    reason: 'PAYMENT_DECLINED',
+  };
+
+  const released = await net.command('reservations', 'reservation.release', release);
+
+  assert.equal(released.status, 'RELEASED');
+
+  assert.equal(released.releaseReason, release.reason);
+
+  assert.ok(released.releasedAt);
+
+  assert.deepEqual(await net.command('reservations', 'reservation.release', release), released);
+
+  await assert.rejects(
+    net.command('reservations', 'reservation.release', { ...release, orderId: uuid() }),
+    errorCode('INVALID_STATE_TRANSITION'),
+  );
+
+  await assert.rejects(
+    net.command('reservations', 'reservation.confirm', release),
+    errorCode('INVALID_STATE_TRANSITION'),
+  );
+
+  assert.equal(
+    (await net.api('GET', `/sessions/${id(2, 1)}/seats`)).body.seats[0].status,
+    'AVAILABLE',
+  );
+
+  const second = (await reserve(net)).reservation;
+
+  const confirm = { orderId: uuid(), reservationId: second.reservationId };
+
+  const confirmed = await net.command('reservations', 'reservation.confirm', confirm);
+
+  assert.equal(confirmed.status, 'CONFIRMED');
+
+  assert.equal(confirmed.orderId, confirm.orderId);
+
+  assert.deepEqual(await net.command('reservations', 'reservation.confirm', confirm), confirmed);
+
+  await assert.rejects(
+    net.command('reservations', 'reservation.confirm', { ...confirm, orderId: uuid() }),
+    errorCode('INVALID_STATE_TRANSITION'),
+  );
+
+  clock += 601000;
+
+  assert.equal(
+    (await net.api('GET', `/reservations/${second.reservationId}`)).body.status,
+    'CONFIRMED',
+  );
+
+  await assert.rejects(
+    net.command('reservations', 'reservation.release', { ...confirm, reason: 'CANCEL' }),
     errorCode('INVALID_STATE_TRANSITION'),
   );
 });
@@ -687,6 +765,7 @@ test('comandos duplicados de reserva e notificação não repetem efeitos', asyn
   const net = createMockNetwork();
 
   const body = {
+    orderId: uuid(),
     reservationId: uuid(),
     username: 'marina',
     items: [item()],
@@ -697,7 +776,24 @@ test('comandos duplicados de reserva e notificação não repetem efeitos', asyn
 
   assert.equal(first.reservationId, body.reservationId);
 
+  assert.equal(first.orderId, body.orderId);
+
   assert.deepEqual(await net.command('reservations', 'reservation.hold', body, ctx()), first);
+
+  await assert.rejects(
+    net.command('reservations', 'reservation.hold', { ...body, expiresInSeconds: 300 }, ctx()),
+    errorCode('IDEMPOTENCY_KEY_REUSED'),
+  );
+
+  await assert.rejects(
+    net.command('reservations', 'reservation.hold', { ...body, orderId: uuid() }, ctx()),
+    errorCode('INVALID_STATE_TRANSITION'),
+  );
+
+  assert.equal(
+    (await net.api('GET', `/reservations/${body.reservationId}`)).body.expiresAt,
+    first.expiresAt,
+  );
 
   const notification = {
     orderId: uuid(),
@@ -732,6 +828,42 @@ test('coleções estáticas cobrem os sete serviços com exemplos HTTP e IDs est
       assert.ok(example.response.status >= 200 && example.response.status < 300);
     }
   }
+});
+
+test('contrato de hold explicita conflito ao reutilizar chave com outro conteúdo', async () => {
+  const fixture = JSON.parse(
+    await readFile(new URL('../mocks/contracts/reservations.json', import.meta.url), 'utf8'),
+  );
+
+  const hold = fixture.examples.find(
+    (example) =>
+      example.request.method === 'POST' && example.request.path === '/api/v1/reservations',
+  );
+
+  assert.ok(hold);
+
+  assert.ok(
+    hold.errors.some(
+      (response) =>
+        response.status === 409 && response.body.error.code === 'IDEMPOTENCY_KEY_REUSED',
+    ),
+  );
+});
+
+test('fixtures de Reservas registram expiração e motivo da liberação', async () => {
+  const fixture = JSON.parse(
+    await readFile(new URL('../mocks/contracts/reservations.json', import.meta.url), 'utf8'),
+  );
+
+  const expired = fixture.fixtures.reservations.find((record) => record.status === 'EXPIRED');
+
+  const released = fixture.fixtures.reservations.find((record) => record.status === 'RELEASED');
+
+  assert.match(expired.expiredAt, /Z$/);
+
+  assert.match(released.releasedAt, /Z$/);
+
+  assert.equal(released.releaseReason, 'PAYMENT_DECLINED');
 });
 
 test('eventos financeiros e confirmações referenciam o comando do mesmo pedido nas coleções estáticas', async () => {

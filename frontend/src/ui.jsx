@@ -104,8 +104,12 @@ export function Loading() {
   );
 }
 
-export function Dialog({ title, children, onClose, wide = false }) {
+export function Dialog({ title, children, onClose, wide = false, dismissible = true, focusKey }) {
   const ref = useRef();
+  const closeRef = useRef(onClose);
+  const dismissibleRef = useRef(dismissible);
+  closeRef.current = onClose;
+  dismissibleRef.current = dismissible;
 
   useEffect(() => {
     const previous = document.activeElement;
@@ -114,11 +118,9 @@ export function Dialog({ title, children, onClose, wide = false }) {
 
     document.body.style.overflow = 'hidden';
 
-    ref.current?.focus();
-
     const keydown = (event) => {
-      if (event.key === 'Escape') {
-        onClose();
+      if (event.key === 'Escape' && dismissibleRef.current) {
+        closeRef.current();
       }
 
       if (event.key !== 'Tab') {
@@ -132,6 +134,18 @@ export function Dialog({ title, children, onClose, wide = false }) {
       const first = elements[0];
 
       const last = elements.at(-1);
+
+      if (!first) {
+        event.preventDefault();
+        ref.current?.focus();
+        return;
+      }
+
+      if (!event.shiftKey && (document.activeElement === ref.current || !ref.current.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+        return;
+      }
 
       if (
         event.shiftKey &&
@@ -156,13 +170,17 @@ export function Dialog({ title, children, onClose, wide = false }) {
 
       previous?.focus();
     };
-  }, [onClose]);
+  }, []);
+
+  useEffect(() => {
+    ref.current?.focus();
+  }, [focusKey]);
 
   return (
     <div
       className="modal-backdrop"
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (dismissible && e.target === e.currentTarget) {
           onClose();
         }
       }}
@@ -173,6 +191,7 @@ export function Dialog({ title, children, onClose, wide = false }) {
         className={`dialog ${wide ? 'wide' : ''}`}
         role="dialog"
         aria-modal="true"
+        aria-busy={!dismissible}
         aria-labelledby="dialog-title"
       >
         <header>
@@ -180,7 +199,12 @@ export function Dialog({ title, children, onClose, wide = false }) {
             <h2 id="dialog-title">{title}</h2>
           </div>
 
-          <button className="icon-button" aria-label="Fechar" onClick={onClose}>
+          <button
+            className="icon-button"
+            aria-label="Fechar"
+            disabled={!dismissible}
+            onClick={onClose}
+          >
             <X />
           </button>
         </header>

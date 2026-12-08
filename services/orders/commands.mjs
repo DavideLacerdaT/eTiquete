@@ -271,7 +271,9 @@ export function createCommands({ pool, deps, saga, tasks, paymentsByEvent }) {
     }
 
     if (created.startId && !paymentsByEvent) {
-      tasks.run(() => saga.runSaga(created.startId, context));
+      const held = await saga.hold(created.startId);
+
+      tasks.run(() => saga.runSaga(created.startId, context, held));
     }
 
     return created.response;

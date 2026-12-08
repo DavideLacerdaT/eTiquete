@@ -1,16 +1,37 @@
 import React from 'react';
 import { Check, ShieldCheck, Ticket } from 'lucide-react';
-import { Countdown, money } from '../../ui.jsx';
+import { Countdown, date, money, time } from '../../ui.jsx';
 
 export default function ReservationSummary({
   reservation,
   cart,
   expired,
   busy,
+  uncertain,
   onExpire,
   onRestart,
   onPay,
 }) {
+  let title = 'Seus lugares estão reservados.';
+  let description = 'Conclua o pagamento simulado dentro do prazo. Nenhum valor real será cobrado.';
+  let action = 'Confirmar e pagar';
+
+  if (expired) {
+    title = 'O tempo da reserva terminou.';
+    description = 'Escolha seus assentos novamente para continuar.';
+  }
+
+  if (uncertain) {
+    title = 'Vamos verificar seu pedido.';
+    description =
+      'A resposta do pedido não chegou. Verifique a mesma tentativa, mesmo após o prazo, para evitar uma segunda compra.';
+    action = 'Verificar pedido';
+  }
+
+  if (busy) {
+    action = 'Enviando…';
+  }
+
   return (
     <div className="checkout-grid">
       <div className="flow-state compact">
@@ -18,13 +39,9 @@ export default function ReservationSummary({
           <Ticket size={40} />
         </div>
 
-        <h3>{expired ? 'O tempo da reserva terminou.' : 'Seus lugares estão reservados.'}</h3>
+        <h3>{title}</h3>
 
-        <p>
-          {expired
-            ? 'Escolha seus assentos novamente para continuar.'
-            : 'Conclua o pagamento simulado dentro do prazo. Nenhum valor real será cobrado.'}
-        </p>
+        <p>{description}</p>
 
         <Countdown expiresAt={reservation.expiresAt} onExpire={onExpire} />
 
@@ -35,14 +52,20 @@ export default function ReservationSummary({
         <span className="eyebrow">RESUMO DA COMPRA</span>
 
         {cart.map((seat) => (
-          <div className="cart-item" key={seat.seatId}>
+          <div className="cart-item" key={`${seat.sessionId}-${seat.seatId}`}>
             <div>
               <strong>{seat.eventTitle}</strong>
 
               <small>
-                Plateia · {seat.row}
+                {seat.section} · {seat.row}
                 {seat.number}
               </small>
+
+              {seat.startsAt && (
+                <small>
+                  {date(seat.startsAt)} · {time(seat.startsAt)}
+                </small>
+              )}
             </div>
 
             <span>{money(seat.priceCents)}</span>
@@ -63,13 +86,13 @@ export default function ReservationSummary({
           <strong>{money(reservation.amountCents)}</strong>
         </div>
 
-        {expired ? (
-          <button className="button primary full" onClick={onRestart}>
+        {expired && !uncertain ? (
+          <button className="button primary full" disabled={busy} onClick={onRestart}>
             Escolher novamente
           </button>
         ) : (
           <button className="button primary full" disabled={busy} onClick={onPay}>
-            {busy ? 'Enviando…' : 'Confirmar e pagar'}
+            {action}
           </button>
         )}
 

@@ -6,6 +6,10 @@ CREATE TABLE IF NOT EXISTS reservations (
   amount_cents integer NOT NULL CHECK (amount_cents >= 0),
   expires_at timestamptz NOT NULL,
   confirmed_at timestamptz,
+  released_at timestamptz,
+  release_reason text,
+  expired_at timestamptz,
+  correlation_id uuid,
   cancelled_at timestamptz,
   cancellation_reason text,
   order_id uuid,
@@ -14,6 +18,10 @@ CREATE TABLE IF NOT EXISTS reservations (
   CHECK (cancelled_at IS NULL OR status = 'CONFIRMED')
 );
 
+ALTER TABLE reservations ADD COLUMN IF NOT EXISTS released_at timestamptz;
+ALTER TABLE reservations ADD COLUMN IF NOT EXISTS release_reason text;
+ALTER TABLE reservations ADD COLUMN IF NOT EXISTS expired_at timestamptz;
+ALTER TABLE reservations ADD COLUMN IF NOT EXISTS correlation_id uuid;
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS admission_id uuid;
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS admission_token_hash text;
 

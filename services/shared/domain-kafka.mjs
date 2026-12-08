@@ -45,6 +45,12 @@ export async function startDomainKafka({ name, brokers, persistent, scenario }) 
   const paymentEvents = 'etiquete.payments.events';
   const topics = name === 'orders' ? [paymentEvents, retry] : [commands, retry];
   const supportedCommands = {
+    reservations: [
+      'reservation.hold',
+      'reservation.confirm',
+      'reservation.release',
+      'reservation.cancel',
+    ],
     payments: ['payment.charge', 'payment.refund'],
     notifications: ['notification.send'],
     orders: [],
@@ -74,6 +80,7 @@ export async function startDomainKafka({ name, brokers, persistent, scenario }) 
   const producer = kafka.producer();
 
   const groups = {
+    reservations: 'reservations-processor',
     notifications: 'notifications-dispatcher',
     orders: 'orders-saga',
     payments: 'payments-processor',
@@ -161,6 +168,9 @@ export async function startDomainKafka({ name, brokers, persistent, scenario }) 
 
       requireValue(
         event.payload.orderId === event.aggregateId ||
+          (name === 'reservations' &&
+            event.messageType === 'reservation.hold' &&
+            event.payload.reservationId === event.aggregateId) ||
           (original.topic === paymentEvents && event.payload.error),
         'Pedido incompatível com o agregado.',
       );

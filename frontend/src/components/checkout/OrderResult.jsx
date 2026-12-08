@@ -1,54 +1,48 @@
 import React from 'react';
-import { Check, Clock3 } from 'lucide-react';
-import { Badge, time } from '../../ui.jsx';
+import { AlertCircle, Check, Clock3, X } from 'lucide-react';
+import { Badge } from '../../ui.jsx';
+import { orderMessage } from '../../services/order-status.js';
+import OrderProgress from './OrderProgress.jsx';
 
-export default function OrderResult({ order, timeline, onClose }) {
-  const confirmed = order.status === 'CONFIRMED';
+export default function OrderResult({ order, timeline, tracking, onClose }) {
+  const message = orderMessage(order);
+  let Icon = Clock3;
+  let color = 'blue';
+
+  if (order.sagaStatus === 'MANUAL_INTERVENTION' || order.status === 'FAILED') {
+    Icon = AlertCircle;
+    color = 'pink';
+  } else if (order.status === 'CONFIRMED') {
+    Icon = Check;
+    color = 'green';
+  } else if (order.status === 'CANCELLED') {
+    Icon = X;
+    color = 'pink';
+  }
 
   return (
     <div className="order-result">
-      <div className="flow-state compact">
-        <div className={`round-illustration ${confirmed ? 'green' : 'blue'}`}>
-          {confirmed ? <Check size={44} /> : <Clock3 size={44} />}
+      <div className="flow-state compact" role="status">
+        <div className={`round-illustration ${color}`}>
+          <Icon size={44} />
         </div>
-
         <Badge status={order.status} />
-
-        <h3>
-          {confirmed
-            ? 'Agora é só viver o momento.'
-            : order.status === 'CANCELLED'
-              ? 'Sua compra foi cancelada.'
-              : 'Estamos cuidando de cada etapa.'}
-        </h3>
-
-        <p>
-          {order.sagaStatus === 'MANUAL_INTERVENTION'
-            ? 'Uma etapa precisa de revisão. Seu pedido está registrado; acompanhe a atualização em Meus ingressos.'
-            : confirmed
-              ? 'Seus ingressos e a confirmação estão disponíveis no seu painel.'
-              : 'O pedido só é confirmado depois do pagamento e da confirmação dos assentos.'}
-        </p>
-
+        <h3>{message.title}</h3>
+        <p>{message.description}</p>
         <small className="order-reference">Pedido {order.orderId}</small>
       </div>
 
-      <ol className="timeline">
-        {timeline.map((item, i) => (
-          <li key={i}>
-            <span className="timeline-dot" />
-
-            <div>
-              <strong>{item.label}</strong>
-
-              <small>{time(item.occurredAt)}</small>
-            </div>
-          </li>
-        ))}
-      </ol>
+      <OrderProgress
+        order={order}
+        timeline={tracking?.timeline ?? timeline}
+        payment={tracking?.payment}
+        errors={tracking?.errors}
+        refreshing={tracking?.refreshing}
+        onRefresh={tracking?.refresh}
+      />
 
       <button className="button primary" onClick={onClose}>
-        Voltar ao painel
+        Ver detalhes do pedido
       </button>
     </div>
   );

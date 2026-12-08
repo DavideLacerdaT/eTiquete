@@ -17,12 +17,16 @@ export function createReservations({ deps, now = Date.now }) {
   const once = idempotency();
   const admissionByReservation = new Map();
 
+  const commandHolds = new Map();
+
   const seats = structuredClone(seedSeats);
 
   function expire() {
     for (const record of store.list()) {
       if (record.status === 'HELD' && Date.parse(record.expiresAt) <= now()) {
         record.status = 'EXPIRED';
+
+        record.expiredAt = new Date(now()).toISOString();
 
         updateSeats(record, 'AVAILABLE');
       }
@@ -42,9 +46,20 @@ export function createReservations({ deps, now = Date.now }) {
   }
 
   function transition(id, action, payload = {}) {
+    requireValue(!payload.orderId || isUuid(payload.orderId), 'orderId deve ser UUID.');
+
+    requireValue(
+      payload.reason == null || (typeof payload.reason === 'string' && payload.reason.trim()),
+      'Informe um motivo válido.',
+    );
+
     expire();
 
     const record = store.get(id);
+
+    if (record.orderId && payload.orderId && record.orderId !== payload.orderId) {
+      fail(409, 'INVALID_STATE_TRANSITION', 'A reserva está vinculada a outro pedido.');
+    }
 
     if (action === 'confirm') {
       if (record.status === 'EXPIRED') {
@@ -71,14 +86,41 @@ export function createReservations({ deps, now = Date.now }) {
         );
       }
 
+      if (
+        record.status === 'RELEASED' &&
+        record.releasedAt &&
+        payload.reason &&
+        record.releaseReason !== payload.reason
+      ) {
+        fail(409, 'INVALID_STATE_TRANSITION', 'A reserva já foi liberada por outro motivo.');
+      }
+
       if (record.status === 'HELD') {
         record.status = 'RELEASED';
+
+        record.releasedAt = new Date(now()).toISOString();
+
+        if (payload.reason) {
+          record.releaseReason = payload.reason;
+        }
+
+        if (payload.orderId) {
+          record.orderId = payload.orderId;
+        }
 
         updateSeats(record, 'AVAILABLE');
       }
     } else if (action === 'cancel-confirmed') {
       // Extensão: mantém CONFIRMED terminal, marca cancelamento sem revenda automática.
       requireValue(record.status === 'CONFIRMED', 'A reserva precisa estar confirmada.');
+
+      if (
+        record.cancellationReason &&
+        payload.reason &&
+        record.cancellationReason !== payload.reason
+      ) {
+        fail(409, 'INVALID_STATE_TRANSITION', 'O cancelamento já foi registrado por outro motivo.');
+      }
 
       record.cancelledAt ||= new Date(now()).toISOString();
 
@@ -230,6 +272,7 @@ export function createReservations({ deps, now = Date.now }) {
             items: structuredClone(body.items),
             status: 'HELD',
             amountCents: requested.reduce((sum, s) => sum + s.priceCents, 0),
+            ...(context.commandOrderId && { orderId: context.commandOrderId }),
             expiresAt: new Date(Math.min(requestedExpiry, admissionExpiry)).toISOString(),
           });
 
@@ -241,6 +284,10 @@ export function createReservations({ deps, now = Date.now }) {
           }
 
           updateSeats(record, 'HELD');
+
+          if (context.commandReservationId) {
+            commandHolds.set(record.reservationId, canonical(body));
+          }
 
           return created(record);
         });
@@ -254,14 +301,17 @@ export function createReservations({ deps, now = Date.now }) {
 
         const { reservationId, orderId, ...body } = payload;
 
+        requireValue(!orderId || isUuid(orderId), 'orderId deve ser UUID.');
+
         const existing = store.records.get(reservationId);
 
         if (existing) {
-          if (
-            existing.username !== body.username ||
-            canonical(existing.items) !== canonical(body.items)
-          ) {
+          if (commandHolds.get(reservationId) !== canonical(body)) {
             fail(409, 'IDEMPOTENCY_KEY_REUSED', 'A reserva já existe com outros dados.');
+          }
+
+          if (existing.orderId && orderId && existing.orderId !== orderId) {
+            fail(409, 'INVALID_STATE_TRANSITION', 'A reserva está vinculada a outro pedido.');
           }
 
           expire();
@@ -278,6 +328,7 @@ export function createReservations({ deps, now = Date.now }) {
               ...context,
               internalCommand: true,
               commandReservationId: reservationId,
+              commandOrderId: orderId,
               idempotencyKey: `hold:${reservationId}`,
             },
             new URLSearchParams(),

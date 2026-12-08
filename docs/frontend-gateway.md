@@ -22,6 +22,7 @@ frontend/src/
   hooks/
     useResource.js               Consultas canceláveis ao trocar de rota
     useCheckout.js               Admissão → reserva → pedido → acompanhamento
+    useOrderTracking.js          Consulta de pedido, timeline e pagamento com falhas independentes
   services/
     http-client.js               Transporte HTTP/mock e validação mínima de respostas
     catalog.js                   Eventos, sessões e mapa público de assentos
@@ -36,7 +37,7 @@ frontend/src/
   tokens.css / ui.jsx / styles/   Padrões visuais compartilhados
 ```
 
-As rotas coordenam a consulta e passam dados às telas. Os componentes de apresentação não conhecem portas, URLs dos microsserviços nem métodos HTTP. O checkout mantém sua coordenação em `useCheckout`; `OrderDetails` mantém o acompanhamento e o cancelamento do pedido. Ambos utilizam clientes de domínio.
+As rotas coordenam a consulta e passam dados às telas. Os componentes de apresentação não conhecem portas, URLs dos microsserviços nem métodos HTTP. O checkout mantém sua coordenação em `useCheckout`; `OrderDetails` mantém o cancelamento do pedido. Ambos compartilham `useOrderTracking` e utilizam clientes de domínio.
 
 `BaseLayout` usa `Outlet`, e o menu usa `NavLink`. Navegar não recria o layout. O foco vai para o conteúdo ao mudar de página, preservando a digitação na busca e o foco dos diálogos. A consulta de pedidos não impede abrir o catálogo. Dados complementares do catálogo podem falhar sem impedir consultar ou cancelar um pedido.
 
@@ -129,6 +130,18 @@ O cliente não faz retries automáticos de escritas. Erros contratuais preservam
 8. Para cancelar, revise a ação e envie `POST /orders/{orderId}/cancel` com `{ reason: 'CUSTOMER_REQUEST' }`. Espere `202`; acompanhe o estorno antes de apresentar `CANCELLED`.
 
 O frontend **não** confirma/libera reservas, cria pagamentos, solicita estornos diretamente ou envia notificações. Essas ações pertencem à SAGA. Os endpoints correspondentes continuam no contrato HTTP dos serviços, mas não estão expostos pelos clientes de compra. O mapa de assentos não garante disponibilidade; a reserva atômica decide.
+
+### Recuperação e acompanhamento na interface
+
+- O mapa usa os setores e as fileiras retornados pelo contrato, com estados de carregamento, vazio, indisponibilidade e erro. Atualizar o mapa remove escolhas que deixaram de estar disponíveis naquela sessão. O carrinho identifica cada lugar por `(sessionId, seatId)` e mostra a data da sessão.
+- Uma compra pode continuar com o evento escolhido quando a consulta complementar de outros eventos falha. Essa falha tem recuperação própria e não reinicia a seleção.
+- Durante uma escrita, os controles de edição e fechamento ficam bloqueados. Uma resposta incerta de reserva mantém corpo, token, correlação e chave; “Verificar reserva” repete essa operação antes de permitir alterações.
+- “Verificar pedido” também conserva a tentativa após timeout, mesmo se o contador vencer enquanto a resposta está em dúvida. A interface permite recomeçar a seleção após uma resposta definitiva de expiração ou de recusa da admissão. A reserva está vinculada ao token que a criou.
+- O estado de `GET /orders/{orderId}` é apresentado independentemente da timeline e do pagamento. Falhas complementares têm recuperação própria e não interrompem o polling de um pedido em processamento. Falha da consulta principal conserva o último estado conhecido e oferece nova tentativa.
+- O polling para em `CONFIRMED`, `CANCELLED`, `FAILED` ou `MANUAL_INTERVENTION`; neste último caso há uma ação de atualização manual. A tela distingue recusa, falha definitiva e estorno pendente. Não apresenta ingresso confirmado apenas por haver pagamento aprovado.
+- Cancelar exige revisão do valor. A resposta `202` atualiza imediatamente a situação; leituras anteriores são descartadas. Se a resposta se perder, a interface consulta o pedido e conserva a chave para uma eventual repetição. `CANCELLED` só aparece quando retornado pelo serviço.
+
+Os testes em `tests/checkout.test.mjs` exercitam os clientes contratuais com a rede mock, respostas perdidas, duplo envio, fila, expiração, recusa, cancelamento e falhas parciais. Os testes de Gateway em `tests/gateway-client.test.mjs` verificam o mesmo transporte via HTTP. A recuperação após recarregar a página continua fora do escopo: contextos de escrita são mantidos apenas durante a montagem do checkout.
 
 ## Extensões e dados necessários à apresentação
 

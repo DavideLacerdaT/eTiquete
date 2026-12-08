@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto';
 import { fail, notFound } from '../../shared/contracts.js';
+import { envelope, fail, notFound } from '../../shared/contracts.js';
+import { enqueue } from '../shared/messages.mjs';
 import { iso } from '../shared/pg.mjs';
 
 const reservationColumns = `
   reservation_id AS "reservationId", username, items, status, amount_cents AS "amountCents",
   expires_at AS "expiresAt", confirmed_at AS "confirmedAt", cancelled_at AS "cancelledAt",
   cancellation_reason AS "cancellationReason", order_id AS "orderId", admission_token_hash AS "admissionTokenHash"
+  expires_at AS "expiresAt", confirmed_at AS "confirmedAt", released_at AS "releasedAt",
+  release_reason AS "releaseReason", expired_at AS "expiredAt", cancelled_at AS "cancelledAt",
+  cancellation_reason AS "cancellationReason", order_id AS "orderId",
+  admission_token_hash AS "admissionTokenHash"
 `;
 
 export function hashAdmissionToken(token) {
@@ -40,16 +46,20 @@ export async function readReservation(client, reservationId, lock = false, admis
     amountCents: row.amountCents,
     expiresAt: iso(row.expiresAt),
     ...(row.confirmedAt && { confirmedAt: iso(row.confirmedAt) }),
+    ...(row.releasedAt && { releasedAt: iso(row.releasedAt) }),
+    ...(row.releaseReason && { releaseReason: row.releaseReason }),
+    ...(row.expiredAt && { expiredAt: iso(row.expiredAt) }),
     ...(row.cancelledAt && { cancelledAt: iso(row.cancelledAt) }),
     ...(row.cancellationReason && { cancellationReason: row.cancellationReason }),
     ...(row.orderId && { orderId: row.orderId }),
   };
 }
 
-export async function expire(client) {
+export async function expire(client, publishEvents = false) {
   const { rows } = await client.query(
-    `UPDATE reservations SET status = 'EXPIRED'
-     WHERE status = 'HELD' AND expires_at <= now() RETURNING reservation_id`,
+    `UPDATE reservations SET status = 'EXPIRED', expired_at = clock_timestamp()
+     WHERE status = 'HELD' AND expires_at <= statement_timestamp()
+     RETURNING reservation_id, order_id, expired_at, correlation_id`,
   );
 
   if (rows.length) {
@@ -58,6 +68,24 @@ export async function expire(client) {
        WHERE reservation_id = ANY($1::uuid[]) AND status = 'HELD'`,
       [rows.map((row) => row.reservation_id)],
     );
+
+    if (publishEvents) {
+      for (const row of rows) {
+        const event = envelope(
+          'reservation.expired',
+          'reservations-service',
+          row.order_id || row.reservation_id,
+          {
+            orderId: row.order_id,
+            reservationId: row.reservation_id,
+            expiredAt: iso(row.expired_at),
+          },
+          { correlationId: row.correlation_id || undefined },
+        );
+
+        await enqueue(client, 'etiquete.reservations.events', event);
+      }
+    }
   }
 }
 

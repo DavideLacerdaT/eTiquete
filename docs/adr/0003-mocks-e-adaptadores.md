@@ -22,3 +22,5 @@ Cada simulador é dono do seu estado. Nenhum domínio importa o estado mutável 
 - O adaptador Kafka é uma base de desenvolvimento, de instância única por domínio. A Inbox e a correlação pendente são voláteis; não há Outbox transacional, recuperação após reinício nem política completa de retry de negócio.
 - O cancelamento marca `cancelledAt` na reserva confirmada e mantém assentos indisponíveis. A revenda depende de política futura.
 - Contratos HTTP adicionais para listagem e o comando de cancelamento estão em [desenvolvimento](../desenvolvimento.md); precisam de alinhamento antes de congelar a API.
+
+Atualização: a limitação da Inbox volátil acima continua válida para o adaptador Kafka de desenvolvimento. O serviço de Reservas em modo live agora processa seus comandos com Inbox e Outbox no PostgreSQL exclusivo, conforme [desenvolvimento](../desenvolvimento.md).

@@ -17,19 +17,33 @@ function dialogTitle(stage, order) {
   return order?.status === 'CONFIRMED' ? 'Você tem um encontro marcado.' : 'Acompanhe sua compra';
 }
 
-export default function Checkout({ initialEvent, events, onClose, onComplete }) {
+export default function Checkout({
+  initialEvent,
+  events,
+  onClose,
+  onComplete,
+  catalogError,
+  retryCatalog,
+}) {
   const checkout = useCheckout({ initialEvent, events, onComplete });
 
-  const { stage, order, error, seats } = checkout;
+  const { stage, order, error } = checkout;
 
   return (
-    <Dialog title={dialogTitle(stage, order)} onClose={onClose} wide>
+    <Dialog
+      title={dialogTitle(stage, order)}
+      onClose={onClose}
+      dismissible={!checkout.busy}
+      focusKey={stage}
+      wide
+    >
       <Steps step={STEP_INDEX[stage]} />
 
-      <ErrorNotice
-        error={error}
-        retry={stage === 'select' && !seats ? checkout.reloadSeats : undefined}
-      />
+      <ErrorNotice error={error} />
+
+      {stage === 'select' && (
+        <ErrorNotice error={catalogError} retry={checkout.locked ? undefined : retryCatalog} />
+      )}
 
       {stage === 'select' && (
         <SeatSelection
@@ -37,11 +51,15 @@ export default function Checkout({ initialEvent, events, onClose, onComplete }) 
           eventId={checkout.eventId}
           event={checkout.event}
           sessionId={checkout.sessionId}
-          seats={seats}
+          seats={checkout.seats}
+          seatError={checkout.seatError}
+          onReloadSeats={checkout.reloadSeats}
           cart={checkout.cart}
           username={checkout.username}
           total={checkout.total}
           busy={checkout.busy}
+          locked={checkout.locked}
+          uncertain={checkout.reservationUncertain}
           onSelectEvent={checkout.selectEvent}
           onSessionChange={checkout.selectSession}
           onToggleSeat={checkout.toggleSeat}
@@ -59,6 +77,7 @@ export default function Checkout({ initialEvent, events, onClose, onComplete }) 
           cart={checkout.cart}
           expired={checkout.expired}
           busy={checkout.busy}
+          uncertain={checkout.orderUncertain}
           onExpire={checkout.markExpired}
           onRestart={checkout.restartSelection}
           onPay={checkout.submitOrder}
@@ -66,7 +85,7 @@ export default function Checkout({ initialEvent, events, onClose, onComplete }) 
       )}
 
       {stage === 'order' && order && (
-        <OrderResult order={order} timeline={checkout.timeline} onClose={onClose} />
+        <OrderResult order={order} tracking={checkout.tracking} onClose={onClose} />
       )}
     </Dialog>
   );
