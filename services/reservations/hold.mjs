@@ -119,6 +119,9 @@ async function insertHold(client, { body, context, ttl, selected, admission }) {
 
   const inserted = await client.query(
     `INSERT INTO reservations
+     (reservation_id, username, items, status, amount_cents, expires_at, admission_id, admission_token_hash)
+     SELECT $1::uuid, $2::text, $3::jsonb, 'HELD', $4::integer,
+       LEAST(statement_timestamp() + $5::integer * interval '1 second', $6::timestamptz), $7::uuid, $8::text
      (reservation_id, username, items, status, amount_cents, expires_at, admission_id,
        admission_token_hash, order_id, correlation_id)
      SELECT $1::uuid, $2::text, $3::jsonb, 'HELD', $4::integer,
@@ -177,6 +180,7 @@ export function createHold(pool, deps, publishEvents = false) {
 
     const stored = await client.query(selectIdempotency, [context.idempotencyKey]);
 
+    const admission = await checkAdmission(deps, body, context);
     if (stored.rows.length) {
       const replay = replayStored(stored.rows[0], fingerprint, context.commandOrderId);
 
@@ -190,6 +194,13 @@ export function createHold(pool, deps, publishEvents = false) {
         fail(409, 'INVALID_STATE_TRANSITION', 'A reserva está vinculada a outro pedido.');
       }
 
+      if (admission?.admissionTokenId) {
+        await client.query('SELECT pg_advisory_xact_lock(3013, hashtext($1))', [
+          admission.admissionTokenId,
+        ]);
+      }
+
+      await expire(client);
       return created(current);
     }
 
@@ -198,6 +209,18 @@ export function createHold(pool, deps, publishEvents = false) {
         context.commandReservationId,
       ]);
 
+      if (admission?.admissionTokenId) {
+        const existing = await client.query(
+          "SELECT 1 FROM reservations WHERE admission_id = $1 AND status = 'HELD'",
+          [admission.admissionTokenId],
+        );
+
+        if (existing.rowCount) {
+          fail(409, 'INVALID_STATE_TRANSITION', 'Esta admissão já tem uma reserva ativa.');
+        }
+      }
+
+      const reservationId = await insertHold(client, { body, context, ttl, selected, admission });
       if (existing.rowCount) {
         fail(409, 'IDEMPOTENCY_KEY_REUSED', 'A reserva já existe com outros dados.');
       }

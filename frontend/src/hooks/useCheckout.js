@@ -31,6 +31,12 @@ export function useCheckout({ initialEvent, events, onComplete }) {
   const [reservationUncertain, setReservationUncertain] = useState(false);
   const [orderUncertain, setOrderUncertain] = useState(false);
   const [purchaseContext] = useState(newContext);
+
+  const admissionContext = useRef(newContext(purchaseContext.correlationId));
+  const admissionSession = useRef(null);
+
+  const reserveContext = useRef(newContext(purchaseContext.correlationId));
+
   const admissionAttempt = useRef(null);
   const reserveAttempt = useRef(null);
   const orderContext = useRef(newContext(purchaseContext.correlationId));
@@ -260,6 +266,7 @@ export function useCheckout({ initialEvent, events, onComplete }) {
         }
 
         if (result.status === 'EXPIRED') {
+          admissionContext.current = newContext(purchaseContext.correlationId);
           admissionAttempt.current = null;
           setStage('select');
           setError(new Error('Sua admissão expirou. Entre na fila novamente.'));
@@ -310,6 +317,43 @@ export function useCheckout({ initialEvent, events, onComplete }) {
     } else {
       setError(new Error('Você pode escolher até 2 ingressos, inclusive de sessões diferentes.'));
     }
+
+    reserveContext.current = newContext(purchaseContext.correlationId);
+  }
+
+  async function holdSeats(token) {
+    setBusy(true);
+
+    try {
+      reserveContext.current.admissionToken = token;
+
+      orderContext.current.admissionToken = token;
+
+      const result = await reservations.create(
+        { username: username.trim(), items, expiresInSeconds: 600 },
+        { context: reserveContext.current },
+      );
+
+      setReservation(result);
+
+      setStage('held');
+
+      setError(null);
+    } catch (e) {
+      setError(e);
+
+      if (e.code === 'ADMISSION_REQUIRED') {
+        admissionContext.current = newContext(purchaseContext.correlationId);
+      }
+
+      if (e.code === 'SEAT_UNAVAILABLE') {
+        reserveContext.current = newContext(purchaseContext.correlationId);
+      }
+
+      setStage('select');
+    } finally {
+      setBusy(false);
+    }
   }
 
   function beginAdmission() {
@@ -317,6 +361,42 @@ export function useCheckout({ initialEvent, events, onComplete }) {
       return;
     }
 
+    setBusy(true);
+
+    setError(null);
+
+    try {
+      const first = cart[0];
+
+      const chosenEvent = events.find((e) =>
+        e.sessions.some((s) => s.sessionId === first.sessionId),
+      );
+
+      if (admissionSession.current !== first.sessionId) {
+        admissionContext.current = newContext(purchaseContext.correlationId);
+        admissionSession.current = first.sessionId;
+      }
+
+      const result = await admissions.create(
+        { eventId: chosenEvent.eventId, sessionId: first.sessionId },
+        { context: admissionContext.current },
+      );
+
+      setAdmission(result);
+
+      if (result.status === 'ADMITTED') {
+        await holdSeats(result.token);
+      } else if (result.status === 'WAITING') {
+        setStage('waiting');
+      } else {
+        admissionContext.current = newContext(purchaseContext.correlationId);
+        setError(new Error('Sua admissão expirou. Entre na fila novamente.'));
+      }
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
     return write(() => (reserveAttempt.current ? holdSeats() : requestAdmission()));
   }
 
@@ -325,6 +405,39 @@ export function useCheckout({ initialEvent, events, onComplete }) {
       return;
     }
 
+    setBusy(true);
+
+    setError(null);
+
+    try {
+      const result = await orders.create(
+        {
+          reservationId: reservation.reservationId,
+          username: reservation.username,
+          items: reservation.items,
+          paymentMethod: 'SIMULATED',
+        },
+        { context: orderContext.current },
+      );
+
+      submitted.current = true;
+
+      setCustomer(reservation.username);
+
+      setOrder(result);
+
+      setStage('order');
+
+      onComplete(result.orderId);
+    } catch (e) {
+      setError(e);
+
+      if (e.status === 410 || e.code === 'ADMISSION_REQUIRED') {
+        setExpired(true);
+      }
+    } finally {
+      setBusy(false);
+    }
     return write(sendOrder);
   }
 
@@ -370,6 +483,11 @@ export function useCheckout({ initialEvent, events, onComplete }) {
     setAdmission(null);
     setError(null);
     setCart([]);
+    setAdmission(null);
+    setReservation(null);
+    reloadSeats();
+    admissionContext.current = newContext(purchaseContext.correlationId);
+    reserveContext.current = newContext(purchaseContext.correlationId);
     admissionAttempt.current = null;
     seatResource.retry();
     reserveAttempt.current = null;

@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
+import { fail, notFound } from '../../shared/contracts.js';
 import { envelope, fail, notFound } from '../../shared/contracts.js';
 import { enqueue } from '../shared/messages.mjs';
 import { iso } from '../shared/pg.mjs';
 
 const reservationColumns = `
   reservation_id AS "reservationId", username, items, status, amount_cents AS "amountCents",
+  expires_at AS "expiresAt", confirmed_at AS "confirmedAt", cancelled_at AS "cancelledAt",
+  cancellation_reason AS "cancellationReason", order_id AS "orderId", admission_token_hash AS "admissionTokenHash"
   expires_at AS "expiresAt", confirmed_at AS "confirmedAt", released_at AS "releasedAt",
   release_reason AS "releaseReason", expired_at AS "expiredAt", cancelled_at AS "cancelledAt",
   cancellation_reason AS "cancellationReason", order_id AS "orderId",
