@@ -164,25 +164,53 @@ try {
     );
     await saveLogs(scenario);
     const count = (name) => summary.metrics[name]?.values.count || 0;
+    const failures = [];
+    const requireCriterion = (condition, message) => {
+      if (!condition) {
+        failures.push(message);
+      }
+    };
     const expected = { corrida: 5000, idempotencia: 400, expiracao: 400, compensacao: 400 }[
       scenario
     ];
-    const passed =
-      k6Exit === 0 &&
-      verifierExit === 0 &&
-      verification.violacoes === 0 &&
-      count('erro') === 0 &&
-      count('pagamento_pendente_sem_fim') === 0 &&
-      count('dropped_iterations') === 0 &&
-      (!expected || count('iterations') === expected) &&
-      (!['idempotencia', 'expiracao', 'compensacao'].includes(scenario) ||
-        count('reserva_ok') === 400) &&
-      (scenario !== 'idempotencia' || count('pagamento_aprovado') === 400) &&
-      (scenario !== 'compensacao' || count('pagamento_recusado') === 400) &&
-      (scenario !== 'corrida' || verification.desempenho.assentos_vendidos === 50);
+    const requireCount = (metric, target) => {
+      const actual = count(metric);
+      requireCriterion(actual === target, `${metric}: ${actual} (esperado: ${target})`);
+    };
+
+    requireCriterion(k6Exit === 0, `Código de saída do k6: ${k6Exit}`);
+    requireCriterion(verifierExit === 0, `Código de saída do verificador: ${verifierExit}`);
+    requireCriterion(verification.violacoes === 0, `Violações: ${verification.violacoes}`);
+    requireCount('erro', 0);
+    requireCount('pagamento_pendente_sem_fim', 0);
+    requireCount('dropped_iterations', 0);
+
+    if (expected) {
+      requireCount('iterations', expected);
+    }
+
+    if (['idempotencia', 'expiracao', 'compensacao'].includes(scenario)) {
+      requireCount('reserva_ok', 400);
+    }
+
+    if (scenario === 'idempotencia') {
+      requireCount('pagamento_aprovado', 400);
+    }
+
+    if (scenario === 'compensacao') {
+      requireCount('pagamento_recusado', 400);
+    }
+
+    if (scenario === 'corrida') {
+      const sold = verification.desempenho.assentos_vendidos;
+      requireCriterion(sold === 50, `Assentos vendidos: ${sold} (esperado: 50)`);
+    }
+
+    const passed = failures.length === 0;
     outcomes.push({
       scenario,
       passed,
+      failures,
       k6Exit,
       verifierExit,
       iterations: count('iterations'),
@@ -192,6 +220,9 @@ try {
       violations: verification.violacoes,
     });
     await writeFile(resolve(output, 'aceite.json'), JSON.stringify(outcomes, null, 2));
+    for (const failure of failures) {
+      console.error(`[${scenario}] ${failure}`);
+    }
     console.log(`=== ${scenario}: ${passed ? 'APROVADO' : 'REVISAR'} ===`);
   }
   await run(evaluator('python3', 'verificador/consolidar.py', '--resultados', inside));
