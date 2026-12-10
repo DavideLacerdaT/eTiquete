@@ -117,6 +117,11 @@ try {
     await compose('down', '--volumes', '--remove-orphans');
     await compose('up', '-d', '--wait', '--wait-timeout', '300');
     await run(evaluator('node', 'etiquete/load.mjs'));
+    const useCiCapacity =
+      process.env.EVALUATION_CI_CAPACITY === 'true' &&
+      profile === 'leve' &&
+      ['carga', 'pico'].includes(scenario);
+    const scenarioScript = useCiCapacity ? 'etiquete/cenarios-ci.js' : 'testes/cenarios.js';
     const k6Exit = await run(
       evaluator(
         'k6',
@@ -134,7 +139,7 @@ try {
         'SAIDA=' + inside + '/grupo_07',
         '--console-output',
         inside + '/grupo_07/' + scenario + '.console.log',
-        'testes/cenarios.js',
+        scenarioScript,
       ),
       true,
     );

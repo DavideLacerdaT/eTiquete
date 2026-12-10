@@ -103,6 +103,8 @@ jobs:
         with:
           node-version: 22
       - name: Seis cenários oficiais, perfil leve
+        env:
+          EVALUATION_CI_CAPACITY: 'true'
         run: node kit-avaliacao/etiquete/run.mjs leve
       - name: Guardar resultados e diagnósticos
         if: always()
