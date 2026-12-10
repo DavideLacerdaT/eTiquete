@@ -43,7 +43,7 @@ Edite uma área no arquivo CSS correspondente e mantenha uma linha em branco ent
 - Usar rótulos diretos: “Eventos”, “Notificações”, “Ver evento”, “Resumo da compra”. Preservar instruções essenciais sobre limite de ingressos, prazo da reserva, pagamento e cancelamento.
 - Cores não substituem rótulos: “Confirmado”, “Reservado”, “Estorno pendente”, “Cancelado”, “Expirado”.
 - Mapa de assentos distingue disponível, escolhido e indisponível com texto acessível e `aria-pressed`. O backend decide disponibilidade; o mapa é informativo.
-- Seleção limitada a dois lugares, inclusive em sessões diferentes. Exibir total calculado em centavos, nome do usuário, resumo e TTL.
+- Seleção limitada a quatro lugares, inclusive em sessões diferentes. Exibir total calculado em centavos, nome do usuário, resumo e TTL.
 - Repetir pagamento após timeout conserva a chave de idempotência. Erros mantêm o contexto da compra e oferecem ação compatível com o estado.
 - Cancelamento exige revisão do usuário, mostra estorno pendente e só apresenta cancelado quando a SAGA concluir.
 - Consultas têm loading, vazio, erro legível e tentativa de recuperação. Polling usa intervalo e limpeza ao desmontar a tela.

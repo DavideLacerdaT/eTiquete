@@ -1,11 +1,15 @@
 # ETIQUETE — Contratos de integração
 
-> **Status:** proposta inicial para alinhamento entre os microsserviços.  
+> **Status:** contratos executáveis; revisão de integração real em dezembro de 2026 (ADR 0004).
 > **Escopo:** endpoints HTTP, comandos, eventos Kafka, identificadores, estados de pedido/reserva e regras de consistência.
 >
 > Este documento transforma as decisões arquiteturais do projeto em contratos implementáveis. O documento-base define microsserviços com banco exclusivo, API Gateway e SAGA orquestrada pelo serviço de Pedidos. **Nesta revisão, RabbitMQ foi substituído por Apache Kafka** como infraestrutura de mensageria; os contratos abaixo adaptam a integração para tópicos, partições, chaves e consumer groups. Outbox, Retry/DLQ, Redis para cache e PostgreSQL como persistência permanecem. Os caminhos, nomes de eventos, campos, tópicos e códigos HTTP são uma **convenção proposta** pelo grupo e devem ser validados antes da implementação.
 
 ---
+
+## Avaliação de concorrência — dezembro de 2026
+
+O limite global por reserva/pedido passa a **quatro ingressos**, autorizado para executar a massa oficial do kit de avaliação sem alterações. `GET /sessions/{sessionId}/seats?section=...` filtra um setor. Na configuração explícita de avaliação, `POST /orders` aceita `paymentSimulation` com `approve`, `decline` ou `delay`; o Gateway exige Bearer administrativo e Pedidos/Pagamentos exigem `SIMULATED_PAYMENT_OVERRIDES=true`. O comando `payment.charge` transporta a escolha em `payload.simulation`. Sem o campo, prevalece a configuração normal do simulador. Não há pagamento real.
 
 ## 1. Serviços e responsabilidades
 
@@ -110,7 +114,7 @@ Listagens usam `page` (inicia em 1) e `limit` (padrão 20, máximo 100). Respost
 
 - Um `eventId` pode possuir várias `sessionId`.
 - A disponibilidade e a reserva de um assento devem ser controladas no contexto da sessão: a combinação lógica é `(sessionId, seatId)`.
-- Uma reserva é criada antes do pedido e depois vinculada a ele. Um pedido pode reunir itens de múltiplas sessões, com no máximo 2 ingressos/unidades no total.
+- Uma reserva é criada antes do pedido e depois vinculada a ele. Um pedido pode reunir itens de múltiplas sessões, com no máximo 4 ingressos/unidades no total.
 - Uma reserva pode conter vários `seatId`, mas cada assento só pode pertencer a uma reserva ativa por sessão.
 - `orderId`, `reservationId` e `paymentId` são identificadores distintos. Não reutilizar um como se fosse outro. `sagaId` é sempre igual a `orderId`.
 
@@ -124,6 +128,8 @@ Os endpoints abaixo são expostos pelo Gateway em `/api/v1`. Rotas internas pode
 
 | Método e rota | Descrição | Resposta de sucesso |
 |---|---|---|
+| `POST /events` | Cadastra evento, local e sessões; Bearer de organizador e Idempotency-Key | `202` + eventId e PROVISIONING |
+| `GET /event-registrations/{eventId}` | Acompanha preparação/publicação; Bearer de organizador | `200` |
 | `GET /events` | Lista eventos publicados; aceita `page`, `limit`, `search` e filtros | `200` + lista paginada |
 | `GET /events/{eventId}` | Detalha um evento | `200` |
 | `GET /events/{eventId}/sessions` | Lista sessões do evento | `200` |
@@ -239,7 +245,7 @@ Regras:
 - Uma reserva `HELD` possui prazo de expiração.
 - O TTL padrão é `600` segundos (10 minutos).
 - `username` é obrigatório e informado pelo frontend; deve ser armazenado na reserva e propagado ao pedido.
-- `items` permite agrupar sessões diferentes; o total de assentos/ingressos em todos os itens não pode ultrapassar 2. A validação é feita no backend.
+- `items` permite agrupar sessões diferentes; o total de assentos/ingressos em todos os itens não pode ultrapassar 4. A validação é feita no backend.
 - `confirm` e `release` devem ser idempotentes.
 - A confirmação vincula a reserva ao `orderId` recebido e mantém os assentos `SOLD`. Uma repetição para outro pedido deve falhar com `409 INVALID_STATE_TRANSITION`.
 - A liberação por compensação registra `releasedAt` e, quando informado, `releaseReason`; seus assentos voltam a `AVAILABLE`. Reserva expirada aceita a compensação como operação sem efeito adicional.
@@ -700,7 +706,7 @@ Os itens abaixo não estão fechados na documentação arquitetural e precisam d
 - [x] Reserva é criada primeiro; o pedido é criado depois e vinculado pelo `reservationId`.
 - [x] O frontend informa `username`, que será vinculado à reserva e ao pedido. Não exigir `customerId` para esse fluxo inicial.
 - [x] Pagamento simulado sempre assíncrono via Kafka.
-- [x] Pedido pode incluir itens de múltiplas sessões; limite de 2 ingressos/unidades por pedido.
+- [x] Pedido pode incluir itens de múltiplas sessões; limite de 4 ingressos/unidades por pedido.
 - [x] Cancelamento permitido em compra `CONFIRMED`; status muda para `REFUND_PENDING`, solicita estorno via Kafka e só termina em `CANCELLED` após confirmação do refund.
 - [x] Convenção definida neste documento: tópicos `etiquete.<domain>.(commands|events)`, consumer groups por finalidade, chave por agregado, `messageVersion` no envelope.
 - [x] DLQ com retenção inicial de 7 dias, 3 tentativas com backoff e reprocessamento operacional idempotente.
@@ -722,3 +728,41 @@ Os itens abaixo não estão fechados na documentação arquitetural e precisam d
 - [ ] Pagamento tardio após cancelamento gera estorno, nunca confirmação.
 - [ ] Falha temporária, retry, DLQ, commit de offsets e recuperação foram testados com Kafka/Testcontainers.
 - [ ] Outbox garante persistência conjunta da alteração de negócio e da mensagem pendente.
+
+## Revisão implementada: integração sem mocks
+
+Os domínios usam PostgreSQL exclusivo e HTTP/Kafka reais. Pagamentos permanece simulado, com method=SIMULATED, sem provedor externo. Notificações entrega na caixa de entrada persistida da aplicação. Os modos mock/live e o backend legado foram removidos (ADR 0004). Exemplos estáticos estão em `contracts/examples/`; dublês apenas em `tests/support/`.
+
+### Cadastro de eventos
+
+`POST /api/v1/events`, com `Authorization: Bearer <ADMIN_API_TOKEN>` e `Idempotency-Key`, recebe:
+
+```json
+{
+  "title": "Encontro de música",
+  "description": "Apresentação musical.",
+  "category": "Música",
+  "venue": { "name": "Teatro", "city": "Salvador", "address": "Praça central, 1" },
+  "sessions": [{
+    "startsAt": "2099-01-01T22:00:00Z",
+    "priceCents": 5000,
+    "sections": [{ "name": "Plateia", "rows": 5, "seatsPerRow": 10 }]
+  }]
+}
+```
+
+Até dez sessões futuras, vinte setores por sessão e mil lugares por sessão. Preço inteiro positivo em centavos, até 10000000. UUIDs de local, evento, sessão e assentos são criados pelo servidor. A mesma chave/corpo retorna exatamente o 202 original; mudança de corpo retorna 409. O cadastro não altera eventos existentes.
+
+Resposta: `{ eventId, status: "PROVISIONING", sessions: [{ sessionId, ready: false }] }`. `GET /event-registrations/{eventId}` informa o estado atual (PROVISIONING, PUBLISHED ou FAILED) e exige a mesma autorização de organizador. Listagens e detalhes públicos incluem somente eventos publicados.
+
+Catálogo grava um `catalog.session.created` em `etiquete.catalog.events` por sessão, com `{ eventId, sessionId, seats: [{ seatId, section, row, number, priceCents }] }`, aggregateId=eventId. Reservas cria o inventário e responde `inventory.ready` em `etiquete.reservations.events`, com `{ eventId, sessionId, seatCount }`. O group `catalog-inventory` publica o evento somente depois de todas as sessões prontas. Catálogo emite `catalog.event.published`. Uma falha definitiva de provisionamento mantém o evento privado e registra FAILED, recuperável por reprocessamento operacional.
+
+### Superfície HTTP e segurança
+
+Os caminhos internos `POST /admissions/validate`, `POST /reservations/{id}/confirm`, `POST /reservations/{id}/release`, `POST /payments` e `POST /payments/{id}/refund` permanecem registrados, mas o Gateway público responde 404. Chamadas a domínios exigem `X-Service-Token`; o Gateway não repassa a credencial de organizador aos domínios. Cadastro e diagnóstico exigem Bearer de organizador. O nome do comprador ainda não implementa identidade nem autorização por recurso.
+
+`GET /_dev/services` exige organizador e retorna `{ service: "gateway", dependencies: { catalog: "ready", ... } }`, com ready/unavailable por domínio. Não expõe segredos ou URLs internas.
+
+### Persistência da SAGA
+
+Pedidos não aguarda RPC Kafka. Cada entrada da Inbox, transição e próximo comando da Outbox compartilha uma transação. `payment.succeeded` leva a PAID e solicita confirmação; só `reservation.confirmed` produz CONFIRMED. `payment.failed` conserva PAYMENT_PENDING/COMPENSATING até a liberação. `payment.refunded` solicita cancelamento/liberação de reserva; somente seu resultado produz CANCELLED. Reinício retoma mensagens pendentes da Outbox e offsets do consumer group. Correlação e causação atravessam todo o fluxo.

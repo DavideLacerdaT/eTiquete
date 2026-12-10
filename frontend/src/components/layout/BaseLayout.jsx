@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { FlaskConical } from 'lucide-react';
-import { customer, dataMode } from '../../api.js';
+import { customer } from '../../api.js';
 import { paths } from '../../routes/paths.js';
 import { useMediaQuery } from '../../hooks/useMediaQuery.js';
 import HelpDialog from './HelpDialog.jsx';
@@ -100,8 +100,7 @@ export default function BaseLayout() {
               <span>eTiquete</span>
 
               <Link to={paths.lab}>
-                {dataMode === 'mock' ? 'Demonstração' : 'Gateway conectado'}{' '}
-                <FlaskConical size={13} />
+                Serviços integrados <FlaskConical size={13} />
               </Link>
             </footer>
           </div>

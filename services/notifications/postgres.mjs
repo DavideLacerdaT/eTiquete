@@ -1,6 +1,6 @@
 import { notFound, isUuid, paginationParams, uuid } from '../../shared/contracts.js';
 import { notificationContent, notificationIntent } from '../../shared/notification-contract.js';
-import { ok } from '../../mocks/core.js';
+import { ok } from '../../shared/responses.js';
 import { createProcessor } from '../shared/messages.mjs';
 import { openDatabase, transaction, iso } from '../shared/pg.mjs';
 
@@ -19,27 +19,18 @@ function present(row) {
   };
 }
 
-async function deliver(client, _event, { scenario, payload }) {
+async function deliver(client, _event, { payload }) {
   const content = notificationContent(payload);
-  const failed = scenario === 'notification-failed';
+  // A entrega é a caixa de entrada da aplicação, persistida neste domínio.
 
   const { rows } = await client.query(
     `INSERT INTO notifications (notification_id, order_id, username, template, title, message, status, sent_at, failure_code)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $7 = 'SENT' THEN now() END,$8)
+     VALUES ($1,$2,$3,$4,$5,$6,'SENT',now(),NULL)
      ON CONFLICT (order_id, template) DO UPDATE SET
        status = EXCLUDED.status, sent_at = EXCLUDED.sent_at, failure_code = EXCLUDED.failure_code
      WHERE notifications.status = 'FAILED'
      RETURNING *`,
-    [
-      uuid(),
-      payload.orderId,
-      payload.username,
-      payload.template,
-      content.title,
-      content.message,
-      failed ? 'FAILED' : 'SENT',
-      failed ? 'DELIVERY_FAILED' : null,
-    ],
+    [uuid(), payload.orderId, payload.username, payload.template, content.title, content.message],
   );
 
   let record = rows[0];
@@ -54,38 +45,7 @@ async function deliver(client, _event, { scenario, payload }) {
 
   const body = present(record);
 
-  if (body.status === 'FAILED') {
-    return {
-      type: 'notification.failed',
-      body,
-      retry: { status: 503, code: 'DELIVERY_FAILED', message: 'Falha ao entregar a notificação.' },
-    };
-  }
-
   return { type: 'notification.sent', body };
-}
-
-async function seedDemo(client) {
-  const { notifications } = await import('../../mocks/fixtures/notifications.js');
-
-  for (const n of notifications) {
-    await client.query(
-      `INSERT INTO notifications (notification_id, order_id, username, template, title, message, status, created_at, sent_at, failure_code)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
-      [
-        n.notificationId,
-        n.orderId,
-        n.username,
-        n.template,
-        n.title,
-        n.message,
-        n.status,
-        n.createdAt,
-        n.sentAt,
-        n.failureCode,
-      ],
-    );
-  }
 }
 
 export async function openPostgresNotifications(env, timeoutMs, deps) {
@@ -97,7 +57,6 @@ export async function openPostgresNotifications(env, timeoutMs, deps) {
     timeoutMs,
     schemaUrl: new URL('./schema.sql', import.meta.url),
     messaging: true,
-    seed: env.NOTIFICATIONS_SEED_DEMO === 'true' ? seedDemo : null,
   });
 
   const processMessage = createProcessor(pool, 'notifications', deliver);

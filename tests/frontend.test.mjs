@@ -30,9 +30,9 @@ test('componentes React renderizam shell, laboratório e checkout com contratos 
 
     const lab = renderRoute('/laboratorio');
 
-    assert.match(lab, /Gateway HTTP/);
+    assert.match(lab, /Operação dos serviços/);
 
-    assert.match(lab, /Mock no navegador/);
+    assert.match(lab, /pagamento é simulado/);
 
     assert.match(lab, /Notificações/);
 
@@ -46,7 +46,7 @@ test('componentes React renderizam shell, laboratório e checkout com contratos 
 
     const { default: Checkout } = await server.ssrLoadModule('/src/Checkout.jsx');
 
-    const { createMockNetwork } = await import('../mocks/network.js');
+    const { createMockNetwork } = await import('./support/doubles/network.js');
 
     const events = (await createMockNetwork().api('GET', '/events')).body.items;
 
@@ -66,7 +66,7 @@ test('componentes React renderizam shell, laboratório e checkout com contratos 
     assert.match(checkout, /Reservar meus lugares/);
 
     // Exercita as etapas extraídas, inclusive as que não aparecem na renderização inicial.
-    const { seats, reservations, orders } = await import('../mocks/fixtures.js');
+    const { seats, reservations, orders } = await import('./support/doubles/fixtures.js');
     const { default: SeatMap } = await server.ssrLoadModule('/src/components/checkout/SeatMap.jsx');
     const sessionSeats = seats.filter((seat) => seat.sessionId === events[0].sessions[0].sessionId);
     const seatMap = renderToString(

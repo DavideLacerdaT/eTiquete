@@ -11,7 +11,7 @@ flowchart LR
   subgraph GitHub
     CI[Workflow: CI e release de produção]
     CI -->|test: formatação, scripts, Compose,<br/>build e testes com PostgreSQL e Kafka| B[images: build linux/amd64 + cache GHA]
-    B -->|push por SHA com GITHUB_TOKEN| GHCR[(GHCR<br/>services, frontend, backend)]
+    B -->|push por SHA com GITHUB_TOKEN| GHCR[(GHCR<br/>services, frontend)]
     B -->|smoke test do Compose de produção<br/>com os digests publicados| R[release]
     R -->|manifest.json + etiquete-deploy.tar.gz| REL[(GitHub Release<br/>deploy-SHA, latest)]
   end
@@ -25,7 +25,6 @@ flowchart LR
     C --- N[NGINX :80]
     N --> F[Frontend]
     N -->|/api/v1| G[Gateway]
-    N -->|/api| L[Backend legado]
     G --> S[Catálogo, Admissão, Reservas,<br/>Pedidos, Pagamentos, Notificações]
     S --> PG[(PostgreSQL<br/>6 bancos)]
     S <--> K[(Kafka KRaft)]
@@ -37,7 +36,7 @@ flowchart LR
 
 | Rede Docker | Serviços | Saída para Internet |
 |---|---|---|
-| `edge` | NGINX, frontend, backend legado, Gateway | Sim (bridge comum) |
+| `edge` | NGINX, frontend, Gateway | Sim (bridge comum) |
 | `internal` (`internal: true`) | Gateway, seis domínios, PostgreSQL, Kafka, Redis | Não |
 
 Só o NGINX publica porta (`HTTP_PORT`, padrão 80). PostgreSQL, Kafka e Redis não têm porta no host.
@@ -49,7 +48,7 @@ Só o NGINX publica porta (`HTTP_PORT`, padrão 80). PostgreSQL, Kafka e Redis n
 | [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) | CI de PRs e publicação de produção a partir da `main` |
 | [`docker-compose.prod.yml`](../docker-compose.prod.yml) | Composição de produção, sem build nem bind mount de código |
 | [`deploy/infra-images.env`](../deploy/infra-images.env) | Tags oficiais de PostgreSQL, Kafka, Redis e NGINX, fixadas por digest no manifesto |
-| [`docker/nginx/production.conf`](../docker/nginx/production.conf) | Cabeçalhos e bloqueio das rotas de teste do legado |
+| [`docker/nginx/production.conf`](../docker/nginx/production.conf) | Cabeçalhos adicionais do proxy |
 | [`docker/postgres/production-roles.sh`](../docker/postgres/production-roles.sh) | Cria uma role por domínio, dona apenas do seu banco |
 | [`scripts/deploy.sh`](../scripts/deploy.sh) | Deployer da EC2 (`/usr/local/bin/etiquete-deploy`) |
 | [`scripts/backup.sh`](../scripts/backup.sh) | Backup lógico (`/usr/local/bin/etiquete-backup`) |
@@ -83,7 +82,7 @@ Cada push bem-sucedido na `main` cria a release `deploy-<SHA completo>`, marcada
   "compose": { "file": "docker-compose.prod.yml", "bundle": "etiquete-deploy.tar.gz", "sha256": "<hex>" },
   "images": {
     "services": { "image": "ghcr.io/davidelacerdat/etiquete/services", "tag": "<sha>", "digest": "sha256:<hex>" },
-    "frontend": { "...": "..." }, "backend": { "...": "..." },
+    "frontend": { "...": "..." },
     "postgres": { "image": "postgres", "tag": "16-alpine", "digest": "sha256:<hex>" },
     "kafka": { "...": "..." }, "redis": { "...": "..." }, "nginx": { "...": "..." }
   }
@@ -109,7 +108,7 @@ Nenhum valor do manifesto é executado. O próprio deployer pertence ao root em 
 **No GitHub:**
 
 - Actions habilitado no repositório, com permissão de workflow que permita `packages: write` e `contents: write` quando o job pede. Em *Settings → Actions → General → Workflow permissions* o padrão restritivo (*read*) funciona, porque o workflow declara as permissões por job. Se a organização ou o dono bloquear essa elevação, o push no GHCR ou a release falham com 403.
-- **Visibilidade dos pacotes GHCR.** Hoje os pacotes ainda não existem: o GHCR respondeu 404 em 08/12/2026. O primeiro push na `main` os cria em `ghcr.io/davidelacerdat/etiquete/{services,frontend,backend}`, ligados ao repositório. **Pacotes novos nascem privados, mesmo com o repositório público.** Só o dono (DavideLacerdaT) ou um admin do pacote pode torná-los públicos. Veja a seção 4.
+- **Visibilidade dos pacotes GHCR.** Hoje os pacotes ainda não existem: o GHCR respondeu 404 em 08/12/2026. O primeiro push na `main` os cria em `ghcr.io/davidelacerdat/etiquete/{services,frontend}`, ligados ao repositório. **Pacotes novos nascem privados, mesmo com o repositório público.** Só o dono (DavideLacerdaT) ou um admin do pacote pode torná-los públicos. Veja a seção 4.
 - **Proteção da `main`** (pedir ao dono do repositório, que tem acesso de admin):
   - exigir pull request com revisão antes do merge;
   - exigir os checks `Testes, formatação e build` e `Imagens linux/amd64`;
@@ -160,7 +159,6 @@ sudo stat -c '%U %a %n' /opt/etiquete/.env.production         # etiquete-deploy 
 | `HTTP_PORT` | Porta do NGINX no host (80) |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Superusuário de bootstrap. Somente o contêiner do PostgreSQL recebe esses valores |
 | `CATALOG_PASSWORD` … `NOTIFICATIONS_PASSWORD` | Senha da role de cada domínio (`catalog_app`, …). Valores distintos |
-| `CATALOG_SEED_DEMO`, `RESERVATIONS_SEED_DEMO` | `true` no modelo: eventos e assentos de exemplo, inseridos só se não existirem. Desative ao cadastrar dados reais |
 | `DEPENDENCY_TIMEOUT_MS`, `ADMISSIONS_MAX_ACTIVE`, `CATALOG_CACHE_TTL_SECONDS` | Ajustes da aplicação |
 | `KAFKA_*`, `REDIS_MAXMEMORY` | Retenção do Kafka, heap e memória do cache |
 
@@ -177,7 +175,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $(curl -s \
 # 200 = público; 401/403 = privado; 404 = ainda não publicado
 ```
 
-- **Opção preferida:** o dono torna os três pacotes públicos em *github.com/users/DavideLacerdaT/packages/container/etiquete%2Fservices/settings → Change visibility*, e repete para `frontend` e `backend`. Pacotes públicos não consomem a cota de armazenamento.
+- **Opção preferida:** o dono torna os dois pacotes públicos em *github.com/users/DavideLacerdaT/packages/container/etiquete%2Fservices/settings → Change visibility*, e repete para `frontend`. Pacotes públicos não consomem a cota de armazenamento.
 - **Alternativa somente leitura:** um usuário com acesso de leitura ao pacote cria um *personal access token (classic)* apenas com o escopo `read:packages`, com validade definida. Colaboradores herdam acesso aos pacotes ligados ao repositório. O token fica **somente na EC2**:
 
   ```bash
@@ -421,3 +419,11 @@ sudo systemctl start etiquete-deploy.timer
 | GHCR | Gratuito para pacotes públicos. Privados usam a cota de 500 MB do plano Free do dono |
 
 Os créditos do Free Plan cobrem esses itens até se esgotarem ou expirarem. Configure um AWS Budget com alerta.
+
+## Integração sem mocks e atualização deste deploy
+
+O catálogo inicia vazio. Cadastre eventos em /organizador/eventos/novo com ADMIN_API_TOKEN. Configure ADMIN_API_TOKEN e INTERNAL_API_TOKEN com valores distintos de pelo menos 32 caracteres em .env.production; o setup preenche ambos em instalações novas. Instalações existentes preservam seu arquivo e precisam adicionar esses valores antes da atualização. O pagamento permanece simulado, sem integração financeira externa.
+
+O manifesto agora contém somente services e frontend como imagens da aplicação. Reinstale scripts/deploy.sh no host antes de publicar a primeira release deste formato. O deployer atualizado também aceita manifestos antigos para permitir rollback. O deploy usa --remove-orphans para retirar o contêiner legado; seus endpoints /api/ não são mais encaminhados pelo proxy. Não remova volumes de dados.
+
+Os schemas são aditivos, mas contas criadas por versões antigas não são migradas automaticamente: faça backup e confira roles/propriedade de bancos. O bootstrap de roles é exclusivo de volumes novos. Antes de acesso público com dados pessoais, ainda são necessários HTTPS, login e autorização por proprietário; a identificação por nome é acadêmica. Kafka/PostgreSQL estão em nó único, sem alta disponibilidade.

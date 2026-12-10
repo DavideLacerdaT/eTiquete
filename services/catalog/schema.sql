@@ -24,3 +24,17 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE INDEX IF NOT EXISTS sessions_event_start_idx ON sessions (event_id, starts_at, session_id);
+
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS inventory_ready boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS catalog_idempotency (
+  idempotency_key text PRIMARY KEY,
+  fingerprint text NOT NULL,
+  response jsonb NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS catalog_revision (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  revision bigint NOT NULL DEFAULT 0
+);
+INSERT INTO catalog_revision (singleton) VALUES (true) ON CONFLICT DO NOTHING;

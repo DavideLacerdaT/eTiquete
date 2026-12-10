@@ -3,6 +3,7 @@ import { Route, Routes, useParams } from 'react-router';
 import { isUuid } from '../../../shared/contracts.js';
 import BaseLayout from '../components/layout/BaseLayout.jsx';
 import Lab from '../pages/Lab.jsx';
+import CreateEventRoute from './CreateEventRoute.jsx';
 import CheckoutRoute from './CheckoutRoute.jsx';
 import EventRoute from './EventRoute.jsx';
 import EventsRoute from './EventsRoute.jsx';
@@ -29,6 +30,7 @@ export default function AppRoutes() {
       <Route element={<BaseLayout />}>
         <Route path={paths.home} element={<HomeRoute />} />
         <Route path={paths.events} element={<EventsRoute />} />
+        <Route path={paths.createEvent} element={<CreateEventRoute />} />
         <Route
           path={routePatterns.event}
           element={

@@ -1,13 +1,14 @@
+import { createMockTransport } from './support/transport.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React, { act } from 'react';
 import { renderToString } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
-import { createMockNetwork } from '../mocks/network.js';
-import { events as fixtureEvents, sessions } from '../mocks/fixtures.js';
+import { createMockNetwork } from './support/doubles/network.js';
+import { events as fixtureEvents, sessions } from './support/doubles/fixtures.js';
 import { ApiError } from '../shared/contracts.js';
-import { createApiClient, createMockTransport } from '../frontend/src/services/http-client.js';
+import { createApiClient } from '../frontend/src/services/http-client.js';
 import { createCatalogService } from '../frontend/src/services/catalog.js';
 import { createAdmissionsService } from '../frontend/src/services/admissions.js';
 import { createReservationsService } from '../frontend/src/services/reservations.js';
@@ -127,39 +128,49 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
       assert.equal(checkout.stage, 'held');
     }
 
-    await t.test('limite global de dois ingressos e identidade do assento por sessão', async () => {
-      await setup();
-      const first = await selectOne();
-      const firstSession = checkout.sessionId;
-      const secondSession = events[0].sessions[1].sessionId;
-      const originalSeats = api.catalog.seats;
+    await t.test(
+      'limite global de quatro ingressos e identidade do assento por sessão',
+      async () => {
+        await setup();
+        const first = await selectOne();
+        const firstSession = checkout.sessionId;
+        const secondSession = events[0].sessions[1].sessionId;
+        const originalSeats = api.catalog.seats;
 
-      api.catalog.seats = async (...args) => {
-        const result = await originalSeats(...args);
-        result.seats.find((seat) => seat.status === 'AVAILABLE').seatId = first.seatId;
-        return result;
-      };
+        api.catalog.seats = async (...args) => {
+          const result = await originalSeats(...args);
+          result.seats.find((seat) => seat.status === 'AVAILABLE').seatId = first.seatId;
+          return result;
+        };
 
-      await act(async () => checkout.selectSession(secondSession));
-      await waitFor(() => checkout.seats, 'Segunda sessão não carregou.');
-      await selectOne();
-      assert.equal(checkout.cart.length, 2);
-      assert.equal(checkout.cart[0].seatId, checkout.cart[1].seatId);
-      assert.notEqual(checkout.cart[0].sessionId, checkout.cart[1].sessionId);
-      assert.ok(checkout.cart.every((seat) => seat.startsAt));
+        await act(async () => checkout.selectSession(secondSession));
+        await waitFor(() => checkout.seats, 'Segunda sessão não carregou.');
+        await selectOne();
+        assert.equal(checkout.cart.length, 2);
+        assert.equal(checkout.cart[0].seatId, checkout.cart[1].seatId);
+        assert.notEqual(checkout.cart[0].sessionId, checkout.cart[1].sessionId);
+        assert.ok(checkout.cart.every((seat) => seat.startsAt));
 
-      const third = checkout.seats.find(
-        (seat) => seat.status === 'AVAILABLE' && seat.seatId !== first.seatId,
-      );
-      await act(async () => checkout.toggleSeat(third));
-      assert.equal(checkout.cart.length, 2);
-      assert.match(checkout.error.message, /até 2 ingressos/);
+        const more = checkout.seats.filter(
+          (seat) => seat.status === 'AVAILABLE' && seat.seatId !== first.seatId,
+        );
+        for (const seat of more.slice(0, 2)) {
+          await act(async () => checkout.toggleSeat(seat));
+        }
+        assert.equal(checkout.cart.length, 4);
+        await act(async () => checkout.toggleSeat(more[2]));
+        assert.equal(checkout.cart.length, 4);
+        assert.match(checkout.error.message, /até 4 ingressos/);
 
-      await act(async () => checkout.removeSeat(first.seatId, firstSession));
-      assert.equal(checkout.cart.length, 1);
-      assert.equal(checkout.cart[0].sessionId, secondSession);
-      assert.equal(checkout.total, checkout.cart[0].priceCents);
-    });
+        await act(async () => checkout.removeSeat(first.seatId, firstSession));
+        assert.equal(checkout.cart.length, 3);
+        assert.equal(checkout.cart[0].sessionId, secondSession);
+        assert.equal(
+          checkout.total,
+          checkout.cart.reduce((sum, seat) => sum + seat.priceCents, 0),
+        );
+      },
+    );
 
     await t.test(
       'mapa usa setores e fileiras do contrato e distingue vazio e indisponível',
@@ -423,6 +434,17 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
           releaseCancel = resolve;
         });
         const cancelContexts = [];
+        const command = network.command.bind(network);
+        let finishRefund;
+        const refundPending = new Promise((resolve) => {
+          finishRefund = resolve;
+        });
+        network.command = async (...args) => {
+          if (args[1] === 'payment.refund') {
+            await refundPending;
+          }
+          return command(...args);
+        };
 
         api.orders.cancel = async (id, options) => {
           cancelContexts.push({ ...options.context });
@@ -455,10 +477,14 @@ test('checkout e acompanhamento preservam contratos durante falhas e concorrênc
         await act(async () => button('Confirmar cancelamento').click());
         assert.equal(cancelContexts.length, 2);
         assert.deepEqual(cancelContexts[0], cancelContexts[1]);
-        await waitFor(
-          () => document.body.textContent.includes('Estorno pendente'),
-          'Estorno pendente não apareceu.',
-        );
+        try {
+          await waitFor(
+            () => document.body.textContent.includes('Estorno pendente'),
+            'Estorno pendente não apareceu.',
+          );
+        } finally {
+          finishRefund();
+        }
         await waitFor(
           () => document.body.textContent.includes('seus ingressos foram cancelados'),
           'Cancelamento não concluiu.',

@@ -2,6 +2,11 @@ import { createCatalogHandler } from '../../shared/catalog.js';
 import { openDatabase } from '../shared/pg.mjs';
 import { cacheCatalogReads } from './cache.mjs';
 import { openCatalogCache } from './redis.mjs';
+import {
+  createRegistration,
+  readRegistration,
+  createInventoryResultHandler,
+} from './registration.mjs';
 
 const readCatalog = `
   WITH selected_events AS (
@@ -32,38 +37,6 @@ const readCatalog = `
     )), '[]') AS venues
 `;
 
-async function seedCatalog(client) {
-  const { venues, events, sessions } = await import('../../mocks/fixtures/catalog.js');
-
-  await client.query(
-    `INSERT INTO venues
-     SELECT "venueId", name, city, address
-     FROM jsonb_to_recordset($1::jsonb) AS v("venueId" uuid, name text, city text, address text)
-     ON CONFLICT (venue_id) DO NOTHING`,
-    [JSON.stringify(venues)],
-  );
-
-  await client.query(
-    `INSERT INTO events (event_id, venue_id, title, category, price_from_cents, published, metadata)
-     SELECT (event->>'eventId')::uuid, (event->>'venueId')::uuid, event->>'title',
-       event->>'category', (event->>'priceFromCents')::integer, true,
-       event - ARRAY['eventId', 'venueId', 'title', 'category', 'priceFromCents']
-     FROM jsonb_array_elements($1::jsonb) AS input(event)
-     ON CONFLICT (event_id) DO NOTHING`,
-    [JSON.stringify(events)],
-  );
-
-  await client.query(
-    `INSERT INTO sessions (session_id, event_id, venue_id, starts_at, price_cents)
-     SELECT "sessionId", "eventId", "venueId", "startsAt", "priceCents"
-     FROM jsonb_to_recordset($1::jsonb) AS s(
-       "sessionId" uuid, "eventId" uuid, "venueId" uuid, "startsAt" timestamptz, "priceCents" integer
-     )
-     ON CONFLICT (session_id) DO NOTHING`,
-    [JSON.stringify(sessions)],
-  );
-}
-
 export async function openPostgresCatalog(env, timeoutMs) {
   const pool = await openDatabase({
     label: 'Catalog',
@@ -72,7 +45,7 @@ export async function openPostgresCatalog(env, timeoutMs) {
     timeoutMs,
     lockId: 3011,
     schemaUrl: new URL('./schema.sql', import.meta.url),
-    seed: env.CATALOG_SEED_DEMO === 'true' ? seedCatalog : null,
+    messaging: true,
   });
 
   let cache;
@@ -91,18 +64,36 @@ export async function openPostgresCatalog(env, timeoutMs) {
   };
 
   const read = cache
-    ? cacheCatalogReads(readFromDatabase, cache.client, cache.ttlSeconds)
+    ? cacheCatalogReads(readFromDatabase, cache.client, cache.ttlSeconds, async () => {
+        const { rows } = await pool.query('SELECT revision FROM catalog_revision WHERE singleton');
+        return rows[0].revision;
+      })
     : readFromDatabase;
 
-  const handler = createCatalogHandler(async (_context, [resource, id]) => {
+  const queries = createCatalogHandler(async (_context, [resource, id]) => {
     const eventId = resource === 'events' ? id : null;
     const sessionId = resource === 'sessions' ? id : null;
 
     return read(eventId, sessionId);
   });
 
+  const register = createRegistration(pool);
+  const handler = {
+    async handle(method, parts, body, context, query) {
+      if (method === 'POST' && parts.length === 1 && parts[0] === 'events') {
+        return register(body, context);
+      }
+      if (method === 'GET' && parts.length === 2 && parts[0] === 'event-registrations') {
+        return { status: 200, body: await readRegistration(pool, parts[1]) };
+      }
+      return queries.handle(method, parts, body, context, query);
+    },
+  };
+
   return {
     handler,
+    pool,
+    consume: createInventoryResultHandler(pool),
     close: () => {
       cache?.client.disconnect();
       return pool.end();

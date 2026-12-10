@@ -1,53 +1,23 @@
-# Usa Catálogo, Admissão, Reservas, Pedidos, Pagamentos e Notificações com PostgreSQL e os demais serviços com HTTP e Kafka reais.
-# docker compose --profile microservices -f docker-compose.yml -f docker-compose.integration.yml up --build
-x-live: &live
-  DATA_MODE: live
-  CATALOG_MODE: live
-  ADMISSIONS_MODE: live
-  RESERVATIONS_MODE: live
-  ORDERS_MODE: live
-  PAYMENTS_MODE: live
-  NOTIFICATIONS_MODE: live
-  MESSAGING_MODE: kafka
-  DEPENDENCY_TIMEOUT_MS: 15000
-
-x-ready: &ready
-  kafka:
-    condition: service_healthy
-
+# Projeto descartável: docker compose -p etiquete-check -f docker-compose.yml -f docker-compose.integration.yml up -d --build --wait
 services:
-  gateway:
+  checks:
+    profiles: [testing]
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      target: test
     environment:
-      <<: *live
-      MESSAGING_MODE: mock
-  mock-hub:
-    environment: *live
-    depends_on: *ready
-  catalog:
-    environment:
-      <<: *live
-      CATALOG_SEED_DEMO: ${CATALOG_SEED_DEMO:-true}
-    depends_on: *ready
-  admissions:
-    environment: *live
-    depends_on: *ready
-  reservations:
-    environment:
-      <<: *live
-      RESERVATIONS_SEED_DEMO: ${RESERVATIONS_SEED_DEMO:-true}
-    depends_on: *ready
-  orders:
-    environment:
-      <<: *live
-      ORDERS_SEED_DEMO: ${ORDERS_SEED_DEMO:-true}
-    depends_on: *ready
-  payments:
-    environment:
-      <<: *live
-      PAYMENTS_SEED_DEMO: ${PAYMENTS_SEED_DEMO:-true}
-    depends_on: *ready
-  notifications:
-    environment:
-      <<: *live
-      NOTIFICATIONS_SEED_DEMO: ${NOTIFICATIONS_SEED_DEMO:-true}
-    depends_on: *ready
+      INTEGRATION_BASE_URL: http://gateway:3001
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-local-organizer-change-before-exposing}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-local-internal-change-before-exposing}
+      CATALOG_TEST_DATABASE_URL: postgresql://catalog_app:${CATALOG_PASSWORD:-local-catalog}@postgres:5432/catalog
+      RESERVATIONS_TEST_DATABASE_URL: postgresql://reservations_app:${RESERVATIONS_PASSWORD:-local-reservations}@postgres:5432/reservation
+      ORDERS_TEST_DATABASE_URL: postgresql://orders_app:${ORDERS_PASSWORD:-local-orders}@postgres:5432/orders
+      PAYMENTS_TEST_DATABASE_URL: postgresql://payments_app:${PAYMENTS_PASSWORD:-local-payments}@postgres:5432/payment
+      NOTIFICATIONS_TEST_DATABASE_URL: postgresql://notifications_app:${NOTIFICATIONS_PASSWORD:-local-notifications}@postgres:5432/notification
+      ADMISSIONS_TEST_DATABASE_URL: postgresql://admissions_app:${ADMISSIONS_PASSWORD:-local-admissions}@postgres:5432/admissions
+      KAFKA_TEST_BROKERS: kafka:9092
+    networks: [internal]
+    depends_on:
+      gateway:
+        condition: service_healthy

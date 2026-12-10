@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Kafka, logLevel } from 'kafkajs';
-import { isUuid, isUtcTimestamp, requireValue } from '../../shared/contracts.js';
+import { fail, isUuid, isUtcTimestamp, requireValue } from '../../shared/contracts.js';
 import { createProcessor, startPublisher } from './messages.mjs';
+import { retryKafkaStartup } from './kafka-startup.mjs';
 
 export function validEnvelope(event) {
   if (
@@ -35,15 +36,34 @@ export function validEnvelope(event) {
   return true;
 }
 
-export async function startDomainKafka({ name, brokers, persistent, scenario }) {
-  const kafka = new Kafka({ clientId: 'etiquete-' + name, brokers, logLevel: logLevel.ERROR });
+export async function startDomainKafka({ name, brokers, persistent, partitions = 12 }) {
+  requireValue(
+    Number.isInteger(partitions) && partitions >= 1 && partitions <= 128,
+    'Número de partições Kafka inválido.',
+  );
+  const kafka = new Kafka({
+    clientId: 'etiquete-' + name,
+    brokers,
+    logLevel: logLevel.ERROR,
+    connectionTimeout: 3000,
+    requestTimeout: 5000,
+  });
   const prefix = 'etiquete.' + name;
   const commands = prefix + '.commands';
   const retry = prefix + '.retry';
   const dlq = prefix + '.dlq';
   const orderEvents = 'etiquete.orders.events';
   const paymentEvents = 'etiquete.payments.events';
-  const topics = name === 'orders' ? [paymentEvents, retry] : [commands, retry];
+  const reservationEvents = 'etiquete.reservations.events';
+  const catalogEvents = 'etiquete.catalog.events';
+  const subscriptions = {
+    catalog: [reservationEvents],
+    orders: [paymentEvents, reservationEvents],
+    reservations: [commands, catalogEvents],
+    payments: [commands],
+    notifications: [commands, orderEvents],
+  };
+  const topics = [...subscriptions[name], retry];
   const supportedCommands = {
     reservations: [
       'reservation.hold',
@@ -54,38 +74,70 @@ export async function startDomainKafka({ name, brokers, persistent, scenario }) 
     payments: ['payment.charge', 'payment.refund'],
     notifications: ['notification.send'],
     orders: [],
+    catalog: [],
   }[name];
-
-  if (name === 'notifications') {
-    topics.push(orderEvents);
-  }
 
   const admin = kafka.admin();
   await admin.connect();
 
   try {
-    await admin.createTopics({
-      topics: [
-        ...[...topics, prefix + '.events'].map((topic) => ({ topic })),
-        {
-          topic: dlq,
-          configEntries: [{ name: 'retention.ms', value: String(7 * 24 * 60 * 60 * 1000) }],
-        },
-      ],
+    await retryKafkaStartup(() =>
+      admin.createTopics({
+        topics: [
+          ...[...new Set([...topics, prefix + '.events'])].map((topic) => ({
+            topic,
+            numPartitions: partitions,
+          })),
+          {
+            topic: dlq,
+            numPartitions: partitions,
+            configEntries: [{ name: 'retention.ms', value: String(7 * 24 * 60 * 60 * 1000) }],
+          },
+        ],
+      }),
+    );
+    // A criação concorrente pode terminar antes de os líderes aparecerem nos metadados.
+    await retryKafkaStartup(async () => {
+      const metadata = await admin.fetchTopicMetadata({ topics });
+      if (
+        metadata.topics.length !== topics.length ||
+        metadata.topics.some(
+          (topic) =>
+            !topic.partitions.length || topic.partitions.some((partition) => partition.leader < 0),
+        )
+      ) {
+        throw Object.assign(new Error('Os tópicos Kafka ainda estão inicializando.'), {
+          retriable: true,
+        });
+      }
     });
   } finally {
     await admin.disconnect();
   }
 
-  const producer = kafka.producer();
+  const producer = kafka.producer({ idempotent: true, maxInFlightRequests: 1 });
 
   const groups = {
     reservations: 'reservations-processor',
     notifications: 'notifications-dispatcher',
     orders: 'orders-saga',
     payments: 'payments-processor',
+    catalog: 'catalog-inventory',
   };
   const consumer = kafka.consumer({ groupId: groups[name] });
+  let ready = false;
+  consumer.on(consumer.events.GROUP_JOIN, () => {
+    ready = true;
+  });
+  consumer.on(consumer.events.CRASH, () => {
+    ready = false;
+  });
+  consumer.on(consumer.events.DISCONNECT, () => {
+    ready = false;
+  });
+  consumer.on(consumer.events.STOP, () => {
+    ready = false;
+  });
 
   const publish = (topic, event) =>
     producer.send({
@@ -110,7 +162,7 @@ export async function startDomainKafka({ name, brokers, persistent, scenario }) 
     name,
     async (_client, event, { error }) => ({
       type: event.messageType + '.failed',
-      body: { error },
+      body: { ...event.payload, error },
       retry: error,
     }),
   );
@@ -159,6 +211,19 @@ export async function startDomainKafka({ name, brokers, persistent, scenario }) 
         return;
       }
 
+      if (original.topic === catalogEvents && event.messageType !== 'catalog.session.created') {
+        return;
+      }
+      if (
+        name === 'catalog' &&
+        !['inventory.ready', 'catalog.session.created.failed'].includes(event.messageType)
+      ) {
+        return;
+      }
+      if (name === 'orders' && original.topic === reservationEvents && !event.payload.orderId) {
+        return;
+      }
+
       if (original.topic === commands) {
         requireValue(
           supportedCommands.includes(event.messageType),
@@ -168,6 +233,12 @@ export async function startDomainKafka({ name, brokers, persistent, scenario }) 
 
       requireValue(
         event.payload.orderId === event.aggregateId ||
+          ([
+            'inventory.ready',
+            'catalog.session.created',
+            'catalog.session.created.failed',
+          ].includes(event.messageType) &&
+            event.payload.eventId === event.aggregateId) ||
           (name === 'reservations' &&
             event.messageType === 'reservation.hold' &&
             event.payload.reservationId === event.aggregateId) ||
@@ -181,12 +252,8 @@ export async function startDomainKafka({ name, brokers, persistent, scenario }) 
         await sleep(Math.max(0, due - Date.now()));
       }
 
-      if (scenario === 'unavailable') {
-        failure = { status: 503, code: 'DEPENDENCY_UNAVAILABLE', message: 'Serviço indisponível.' };
-      } else {
-        failure = await persistent.consume(event, { scenario, lastAttempt: attempt === 3 });
-        processed = true;
-      }
+      failure = await persistent.consume(event, { lastAttempt: attempt === 3 });
+      processed = true;
     } catch (error) {
       failure = {
         status: error.status || 503,
@@ -247,8 +314,8 @@ export async function startDomainKafka({ name, brokers, persistent, scenario }) 
       if (
         !processed &&
         validEnvelope(event) &&
-        original.topic === commands &&
-        supportedCommands.includes(event.messageType)
+        ((original.topic === commands && supportedCommands.includes(event.messageType)) ||
+          (name === 'reservations' && original.topic === catalogEvents))
       ) {
         await recordFailure(event, { error: failure, lastAttempt: true });
       }
@@ -285,28 +352,47 @@ export async function startDomainKafka({ name, brokers, persistent, scenario }) 
     });
   }
 
-  await producer.connect();
-  await consumer.connect();
-  await consumer.subscribe({ topics, fromBeginning: true });
+  try {
+    await producer.connect();
+    await consumer.connect();
+    await retryKafkaStartup(() => consumer.subscribe({ topics, fromBeginning: true }));
 
-  await consumer.run({
-    autoCommit: false,
-    partitionsConsumedConcurrently: topics.length,
-    eachMessage: async (record) => {
-      await handle(record);
-      await consumer.commitOffsets([
-        {
-          topic: record.topic,
-          partition: record.partition,
-          offset: (BigInt(record.message.offset) + 1n).toString(),
-        },
-      ]);
-    },
-  });
+    await consumer.run({
+      autoCommit: false,
+      partitionsConsumedConcurrently: partitions,
+      eachMessage: async (record) => {
+        await handle(record);
+        await consumer.commitOffsets([
+          {
+            topic: record.topic,
+            partition: record.partition,
+            offset: (BigInt(record.message.offset) + 1n).toString(),
+          },
+        ]);
+      },
+    });
+  } catch (error) {
+    await Promise.allSettled([consumer.disconnect(), producer.disconnect()]);
+    throw error;
+  }
 
   const stopPublisher = startPublisher(persistent.pool, publish);
 
   return {
+    async check() {
+      if (!ready) {
+        fail(503, 'DEPENDENCY_UNAVAILABLE', 'O consumidor Kafka não está pronto.');
+      }
+      const probe = kafka.admin();
+      try {
+        await probe.connect();
+        await probe.fetchTopicMetadata({ topics: [prefix + '.events'] });
+      } catch {
+        fail(503, 'DEPENDENCY_UNAVAILABLE', 'O broker Kafka está indisponível.');
+      } finally {
+        await probe.disconnect();
+      }
+    },
     async close() {
       await consumer.disconnect();
       await stopPublisher();

@@ -86,7 +86,7 @@ export default function SeatSelection({
         </button>
 
         <p className="muted small-text">
-          A disponibilidade é confirmada ao reservar. Até 2 ingressos por compra.
+          A disponibilidade é confirmada ao reservar. Até 4 ingressos por compra.
         </p>
       </div>
 

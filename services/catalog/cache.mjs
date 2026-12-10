@@ -12,9 +12,9 @@ function catalogKey(eventId, sessionId) {
   return `${keyPrefix}:events`;
 }
 
-export function cacheCatalogReads(read, cache, ttlSeconds) {
+export function cacheCatalogReads(read, cache, ttlSeconds, revision = async () => '0') {
   return async (eventId, sessionId) => {
-    const key = catalogKey(eventId, sessionId);
+    const key = catalogKey(eventId, sessionId) + ':' + (await revision());
 
     try {
       const payload = await cache.get(key);

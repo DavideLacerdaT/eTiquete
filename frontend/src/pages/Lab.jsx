@@ -1,266 +1,90 @@
-import React, { useState } from 'react';
-import { Activity, Code2, FlaskConical } from 'lucide-react';
-import {
-  admissions,
-  catalog,
-  dataMode,
-  gateway as gatewayApi,
-  mock,
-  notifications,
-  orders,
-  payments,
-  reservations,
-  savePreferences,
-  scenario,
-} from '../api.js';
-import { scenarios, services } from '../../../mocks/fixtures.js';
+import React, { useRef, useState } from 'react';
+import { gateway, customer, setCustomer } from '../api.js';
 import { ErrorNotice } from '../ui.jsx';
 
-const serviceNames = {
-  catalog: 'Catálogo',
-  admissions: 'Admissão',
-  reservations: 'Reservas',
-  orders: 'Pedidos / SAGA',
-  payments: 'Pagamentos',
-  notifications: 'Notificações',
-};
-
-function Lab() {
-  const [mode, setMode] = useState(dataMode);
-
-  const [selectedScenario, setSelectedScenario] = useState(scenario);
-
-  const [config, setConfig] = useState(null);
-
+export default function Lab() {
+  const [token, setToken] = useState('');
+  const [username, setUsername] = useState(customer);
+  const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-
-  const [tab, setTab] = useState('catalog');
-
-  const [example, setExample] = useState(null);
-
   const [busy, setBusy] = useState(false);
-
-  const [gatewayBusy, setGatewayBusy] = useState(false);
-
-  async function inspect() {
-    if (busy) {
+  const locked = useRef(false);
+  async function inspect(event) {
+    event.preventDefault();
+    if (locked.current) {
       return;
     }
-
+    locked.current = true;
     setBusy(true);
-
     setError(null);
-
-    const examples = {
-      catalog: () => catalog.list(),
-      admissions: () =>
-        admissions.create({
-          eventId: '00000001-0000-4000-8000-000000000001',
-          sessionId: '00000002-0000-4000-8000-000000000001',
-        }),
-      reservations: () => reservations.list(),
-      orders: () => orders.list(),
-      payments: () => payments.get('00000007-0000-4000-8000-000000000001'),
-      notifications: () => notifications.list(),
-    };
-
     try {
-      setExample(await examples[tab]());
-    } catch (e) {
-      setError(e);
-
-      setExample(null);
+      setData(await gateway.services({ context: { accessToken: token } }));
+    } catch (failure) {
+      setError(failure);
     } finally {
+      locked.current = false;
       setBusy(false);
     }
   }
-
-  async function gateway() {
-    if (gatewayBusy) {
-      return;
-    }
-
-    setGatewayBusy(true);
-
-    try {
-      setConfig(await gatewayApi.services());
-
-      setError(null);
-    } catch (error) {
-      setError(error);
-    } finally {
-      setGatewayBusy(false);
-    }
-  }
-
   return (
-    <>
-      <div className="page-intro">
-        <h1>Laboratório</h1>
-
-        <p>Configure a fonte dos dados e teste os serviços.</p>
-      </div>
-
-      <ErrorNotice error={error} />
-
-      <section className="lab-panel">
-        <div className="section-heading">
-          <h2>Fonte dos dados</h2>
-
-          <span className="badge blue">
-            {dataMode === 'mock' ? 'Mock no navegador' : 'Gateway HTTP'}
-          </span>
-        </div>
-
-        <div className="mode-cards">
-          <label className={mode === 'mock' ? 'chosen' : ''}>
-            <input
-              type="radio"
-              name="mode"
-              value="mock"
-              checked={mode === 'mock'}
-              onChange={() => setMode('mock')}
-            />
-
-            <FlaskConical />
-
-            <strong>Mock no navegador</strong>
-
-            <span>Frontend independente. Fixtures e fluxos em memória.</span>
-          </label>
-
-          <label className={mode === 'gateway' ? 'chosen' : ''}>
-            <input
-              type="radio"
-              name="mode"
-              value="gateway"
-              checked={mode === 'gateway'}
-              onChange={() => setMode('gateway')}
-            />
-
-            <Activity />
-
-            <strong>Gateway HTTP</strong>
-
-            <span>Chamadas em /api/v1. O servidor escolhe cada dependência.</span>
-          </label>
-        </div>
-
+    <section className="lab">
+      <h1>Operação dos serviços</h1>
+      <p>
+        O catálogo e as compras usam os serviços integrados. O pagamento é simulado e não gera
+        cobrança real.
+      </p>
+      <form
+        className="panel event-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setCustomer(username.trim());
+          window.location.reload();
+        }}
+      >
         <label>
-          Cenário do mock no navegador
-          <select
-            disabled={mode !== 'mock'}
-            value={selectedScenario}
-            onChange={(e) => setSelectedScenario(e.target.value)}
-          >
-            {scenarios.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
+          Nome usado nas compras
+          <input
+            required
+            minLength={2}
+            maxLength={80}
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+          />
         </label>
-
-        <p className="muted">{scenarios.find((s) => s.id === selectedScenario)?.description}</p>
-
-        <p className="small-text">
-          Aplicar reinicia a demonstração local. No Gateway, use DATA_MODE, MOCK_SCENARIO e as
-          variáveis de cada dependência no processo.
+        <p className="muted">
+          Este nome identifica as compras deste projeto acadêmico. Não é uma conta autenticada.
         </p>
-
-        <button
-          className="button primary"
-          onClick={() => {
-            try {
-              savePreferences(mode, selectedScenario);
-            } catch {
-              setError(new Error('O navegador não permitiu salvar a preferência.'));
-            }
-          }}
-        >
-          Aplicar e reiniciar demonstração
+        <button className="button primary" type="submit">
+          Salvar nome
         </button>
-      </section>
-
-      <section className="lab-panel">
-        <div className="section-heading">
-          <h2>Microsserviços</h2>
-
-          <button className="text-button" disabled={gatewayBusy} onClick={gateway}>
-            {gatewayBusy ? 'Consultando…' : 'Consultar Gateway'} <Activity size={16} />
-          </button>
-        </div>
-
-        <div className="service-grid">
-          {services.map((s, i) => (
-            <div className="service-card" key={s}>
-              <span className={`round-icon ${['yellow', 'pink', 'green', 'blue'][i % 4]}`}>
-                <Code2 size={20} />
-              </span>
-
-              <h3>{serviceNames[s]}</h3>
-
-              <small>Porta {3011 + i}</small>
-
-              <span className="badge neutral">
-                {dataMode === 'mock'
-                  ? 'Mock local'
-                  : config?.dependencies[s]?.mode || 'Consultar configuração'}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <p className="small-text muted">
-          Os processos de desenvolvimento usam estado em memória. HTTP e Kafka reais podem conectar
-          os serviços; persistência e recuperação de produção ainda precisam ser implementadas.
-        </p>
-      </section>
-
-      <section className="lab-panel">
-        <div className="section-heading">
-          <h2>Explorar os contratos</h2>
-
-          <span className="badge neutral">v1</span>
-        </div>
-
-        <div className="actions">
-          <select
-            aria-label="Serviço para inspecionar"
+      </form>
+      <form className="panel event-form" onSubmit={inspect}>
+        <label>
+          Credencial de organizador
+          <input
+            type="password"
+            required
+            autoComplete="off"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
             disabled={busy}
-            value={tab}
-            onChange={(e) => {
-              setTab(e.target.value);
-
-              setExample(null);
-            }}
-          >
-            {services.map((s) => (
-              <option value={s} key={s}>
-                {serviceNames[s]}
-              </option>
+          />
+        </label>
+        <button className="button primary" disabled={busy}>
+          {busy ? 'Consultando…' : 'Consultar serviços'}
+        </button>
+        <ErrorNotice error={error} />
+        {data && (
+          <ul>
+            {Object.entries(data.dependencies).map(([name, status]) => (
+              <li key={name}>
+                {name}: {status === 'ready' ? 'Disponível' : 'Indisponível'}
+              </li>
             ))}
-          </select>
-
-          <button className="button primary" disabled={busy} onClick={inspect}>
-            {busy ? 'Consultando…' : 'Consultar exemplo'}
-          </button>
-        </div>
-
-        {example && <pre className="json-view">{JSON.stringify(example, null, 2)}</pre>}
-      </section>
-
-      {dataMode === 'mock' && (
-        <section className="lab-panel">
-          <h2>Mensagens da sessão</h2>
-
-          <p className="muted">Comandos e eventos produzidos pelas compras desta demonstração.</p>
-
-          <pre className="json-view">{JSON.stringify(mock.messages, null, 2)}</pre>
-        </section>
-      )}
-    </>
+          </ul>
+        )}
+        {!data && !error && !busy && <p>Consulte para verificar a disponibilidade dos serviços.</p>}
+      </form>
+    </section>
   );
 }
-
-export default Lab;

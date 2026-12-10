@@ -7,7 +7,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: { '/api': 'http://127.0.0.1:3001' },
+    proxy: { '/api': process.env.VITE_GATEWAY_URL || 'http://127.0.0.1:8080' },
   },
   build: { outDir: 'dist', emptyOutDir: true },
 });

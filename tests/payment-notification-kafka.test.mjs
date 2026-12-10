@@ -1,367 +1,266 @@
-import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import test from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
-import kafkaJs from 'kafkajs';
-import pg from 'pg';
-import { createGateway } from '../services/gateway/server.mjs';
-import { readConfig } from '../shared/config.js';
-import { envelope, uuid } from '../shared/contracts.js';
-import { id } from '../mocks/fixtures/identifiers.js';
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { uuid } from '../shared/contracts.js';
+import { Kafka, logLevel } from 'kafkajs';
 
-const { Kafka, logLevel, ConfigResourceTypes } = kafkaJs;
+const base = process.env.INTEGRATION_BASE_URL;
+const admin = process.env.ADMIN_API_TOKEN;
 
-const brokers = process.env.KAFKA_TEST_BROKERS;
-const domains = ['orders', 'payments', 'notifications', 'reservations'];
-const enabled =
-  brokers && domains.every((name) => process.env[name.toUpperCase() + '_TEST_DATABASE_URL']);
-
-async function until(read, accept) {
-  const deadline = Date.now() + 30000;
-  let value;
-  do {
-    value = await read();
-    if (accept(value)) {
-      return value;
+test(
+  'Kafka envia envelope inválido para DLQ com origem, motivo e tentativa preservados',
+  {
+    skip: !process.env.KAFKA_TEST_BROKERS || !base,
+    timeout: 30000,
+  },
+  async (t) => {
+    const kafka = new Kafka({
+      clientId: 'integration-dlq',
+      brokers: process.env.KAFKA_TEST_BROKERS.split(','),
+      logLevel: logLevel.ERROR,
+    });
+    const consumer = kafka.consumer({ groupId: 'integration-dlq-' + uuid() });
+    const producer = kafka.producer();
+    t.after(async () => {
+      await consumer.disconnect();
+      await producer.disconnect();
+    });
+    const marker = uuid();
+    const raw = JSON.stringify({ marker });
+    let timer;
+    let resolveResult;
+    const received = new Promise((resolve, reject) => {
+      resolveResult = resolve;
+      timer = setTimeout(() => reject(new Error('Mensagem não chegou à DLQ')), 25000);
+    });
+    t.after(() => clearTimeout(timer));
+    await consumer.connect();
+    await consumer.subscribe({ topic: 'etiquete.payments.dlq', fromBeginning: true });
+    await consumer.run({
+      eachMessage: async ({ message }) => {
+        const record = JSON.parse(message.value.toString());
+        if (record.raw === raw) {
+          resolveResult(record);
+        }
+      },
+    });
+    await producer.connect();
+    await producer.send({
+      topic: 'etiquete.payments.commands',
+      acks: -1,
+      messages: [{ key: marker, value: raw }],
+    });
+    const record = await received;
+    assert.equal(record.reason, 'VALIDATION_ERROR');
+    assert.equal(record.topic, 'etiquete.payments.commands');
+    assert.equal(record.attempts, 1);
+    assert.equal(typeof record.partition, 'number');
+    assert.equal(typeof record.offset, 'string');
+  },
+);
+async function request(method, path, body, headers = {}) {
+  const response = await fetch(base + '/api/v1' + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-Correlation-Id': uuid(), ...headers },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(15000),
+  });
+  return { status: response.status, body: await response.json() };
+}
+async function until(load, predicate, description) {
+  const deadline = Date.now() + 60000;
+  let last;
+  while (Date.now() < deadline) {
+    last = await load();
+    if (predicate(last)) {
+      return last;
     }
-    await sleep(75);
-  } while (Date.now() < deadline);
-  assert.fail('Tempo de espera excedido. Último resultado: ' + JSON.stringify(value));
-}
-
-async function listen(server) {
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  return 'http://127.0.0.1:' + server.address().port;
-}
-
-async function launch(name, env) {
-  const child = spawn(process.execPath, ['services/server.mjs', name], {
-    env: { ...process.env, ...env, PORT: '0', HOST: '127.0.0.1' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let output = '';
-  child.stdout.on('data', (chunk) => {
-    output = (output + chunk).slice(-6000);
-  });
-  child.stderr.on('data', (chunk) => {
-    output = (output + chunk).slice(-6000);
-  });
-  const closed = once(child, 'close');
-
-  async function close() {
-    child.kill('SIGTERM');
-    await closed;
+    await new Promise((resolve) => setTimeout(resolve, 250));
   }
-
-  try {
-    const url = await until(() => {
-      if (child.exitCode !== null) {
-        throw new Error(output);
-      }
-      return output.match(/http:\/\/127\.0\.0\.1:\d+ \(PostgreSQL\)/)?.[0].split(' ')[0];
-    }, Boolean);
-    return { url, close };
-  } catch (error) {
-    await close();
-    throw new Error(output || error.message, { cause: error });
-  }
+  assert.fail(description + ': ' + JSON.stringify(last));
 }
 
 test(
-  'Gateway, SAGA, PostgreSQL e Kafka processam compra, cancelamento e reprocessamento da DLQ',
-  { skip: !enabled, timeout: 150000 },
-  async (t) => {
-    const env = {
-      DATA_MODE: 'mock',
-      RESERVATIONS_MODE: 'live',
-      RESERVATIONS_SEED_DEMO: 'true',
-      ORDERS_MODE: 'live',
-      PAYMENTS_MODE: 'live',
-      NOTIFICATIONS_MODE: 'live',
-      MESSAGING_MODE: 'kafka',
-      KAFKA_BROKERS: brokers,
-      DEPENDENCY_TIMEOUT_MS: '15000',
-      MOCK_SCENARIO: 'happy-path',
+  'HTTP + PostgreSQL + Kafka: evento sem sementes, inventário, concorrência, compra, notificação e estorno',
+  { skip: !base, timeout: 180000 },
+  async () => {
+    const name = 'Integração ' + uuid();
+    const eventBody = {
+      title: name,
+      description: 'Evento registrado pelo teste integrado.',
+      category: 'Música',
+      venue: { name: 'Teatro de integração', city: 'Salvador', address: 'Rua dos testes, 10' },
+      sessions: [0, 1].map((day) => ({
+        startsAt: new Date(Date.now() + (day + 2) * 86400000).toISOString(),
+        priceCents: 5000,
+        sections: [{ name: 'Plateia', rows: 2, seatsPerRow: 3 }],
+      })),
     };
-    const running = new Map();
-    const databases = [];
-    const schema = 'integration_' + uuid().replaceAll('-', '');
-    const hubConfig = readConfig(env);
-    const hub = createGateway(hubConfig, { allowMockCommands: true });
-    env.MOCK_BASE_URL = await listen(hub);
-    let gateway;
-
-    t.after(async () => {
-      await Promise.all([...running.values()].map((service) => service.close()));
-      await Promise.all(
-        [hub, gateway]
-          .filter(Boolean)
-          .map((server) => new Promise((resolve) => server.close(resolve))),
-      );
-      for (const database of databases) {
-        await database.query('DROP SCHEMA ' + schema + ' CASCADE');
-        await database.end();
-      }
-    });
-
-    for (const name of domains) {
-      const prefix = name.toUpperCase();
-      const url = new URL(process.env[prefix + '_TEST_DATABASE_URL']);
-      const database = new pg.Pool({ connectionString: url.toString() });
-      await database.query('CREATE SCHEMA ' + schema);
-      databases.push(database);
-      url.searchParams.set('options', '-csearch_path=' + schema);
-      env[prefix + '_DATABASE_URL'] = url.toString();
-    }
-
-    async function start(name, scenario) {
-      const previous = running.get(name);
-      if (previous) {
-        await previous.close();
-      }
-      const service = await launch(name, { ...env, MOCK_SCENARIO: scenario });
-      running.set(name, service);
-      env[name.toUpperCase() + '_URL'] = service.url;
-      hubConfig.dependencies[name].url = service.url;
-      return service.url;
-    }
-
-    await start('reservations', 'happy-path');
-    await start('payments', 'happy-path');
-    await start('orders', 'happy-path');
-    await start('notifications', 'happy-path');
-    const config = readConfig(env);
-    gateway = createGateway(config);
-    const url = await listen(gateway);
-    const username = 'marina-' + uuid();
-    const correlationId = uuid();
-
-    async function api(method, path, body, extra = {}) {
-      const response = await fetch(url + '/api/v1' + path, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Correlation-Id': correlationId,
-          'Idempotency-Key': uuid(),
-          ...extra,
-        },
-        body: body && JSON.stringify(body),
-      });
-      const value = await response.json();
-      assert.ok(response.ok, JSON.stringify(value));
-      assert.equal(response.headers.get('x-correlation-id'), correlationId);
-      return value;
-    }
-
-    const sessionId = id(2, 1);
-    const items = [{ sessionId, seatIds: [id(4, 1)] }];
-    const admission = await api('POST', '/admissions', { eventId: id(1, 1), sessionId });
-    const headers = { 'X-Admission-Token': admission.token };
-    const held = await api('POST', '/reservations', { username, items }, headers);
-    const order = await api(
-      'POST',
-      '/orders',
-      { username, items, reservationId: held.reservationId, paymentMethod: 'SIMULATED' },
-      headers,
+    assert.equal(
+      (await request('POST', '/events', eventBody, { 'Idempotency-Key': uuid() })).status,
+      401,
     );
-    const readOrder = () => api('GET', '/orders/' + order.orderId);
-    const confirmed = await until(readOrder, (value) => value.status === 'CONFIRMED');
-    const notices = () => api('GET', '/notifications?username=' + username);
-    const first = await until(notices, (value) => value.items.length === 1);
-    assert.equal(first.items[0].template, 'ORDER_CONFIRMED');
-    assert.equal(first.items[0].status, 'SENT');
-    assert.equal((await api('GET', '/payments/' + confirmed.paymentId)).status, 'SUCCEEDED');
-
-    await api('POST', '/orders/' + order.orderId + '/cancel', { reason: 'CUSTOMER_REQUEST' });
-    await until(readOrder, (value) => value.status === 'CANCELLED');
-    const cancelled = await until(notices, (value) => value.items.length === 2);
-    assert.equal(cancelled.items[0].template, 'ORDER_CANCELLED');
-    assert.ok((await api('GET', '/payments/' + confirmed.paymentId)).refundId);
-
-    const kafka = new Kafka({ brokers: brokers.split(','), logLevel: logLevel.ERROR });
-    const producer = kafka.producer();
-    const observer = kafka.consumer({ groupId: 'integration-' + uuid() });
-    const dlq = [];
-    await producer.connect();
-    await observer.connect();
-    t.after(async () => {
-      await observer.disconnect();
-      await producer.disconnect();
-    });
-    await observer.subscribe({
-      topics: ['etiquete.notifications.dlq', 'etiquete.payments.dlq'],
-      fromBeginning: true,
-    });
-    await observer.run({
-      eachMessage: async ({ message }) => {
-        dlq.push(JSON.parse(message.value.toString()));
-      },
-    });
-
-    const admin = kafka.admin();
-    await admin.connect();
-    try {
-      const retention = await admin.describeConfigs({
-        resources: [
-          {
-            type: ConfigResourceTypes.TOPIC,
-            name: 'etiquete.notifications.dlq',
-            configNames: ['retention.ms'],
+    const headers = { Authorization: 'Bearer ' + admin, 'Idempotency-Key': uuid() };
+    const [first, replay] = await Promise.all([
+      request('POST', '/events', eventBody, headers),
+      request('POST', '/events', eventBody, headers),
+    ]);
+    assert.equal(first.status, 202, JSON.stringify(first.body));
+    assert.deepEqual(first, replay);
+    assert.equal(
+      (await request('POST', '/events', { ...eventBody, title: 'Outro' }, headers)).status,
+      409,
+    );
+    const eventId = first.body.eventId;
+    const registration = await until(
+      () => request('GET', '/event-registrations/' + eventId, undefined, headers),
+      (result) => result.body.status === 'PUBLISHED',
+      'Publicação não concluída',
+    );
+    assert.equal(registration.body.sessions.length, 2);
+    const catalog = await request('GET', '/events?search=' + encodeURIComponent(name));
+    assert.equal(catalog.body.items.length, 1, JSON.stringify(catalog.body));
+    const sessions = (await request('GET', '/events/' + eventId + '/sessions')).body.items;
+    const sessionId = sessions[0].sessionId;
+    const seats = (await request('GET', '/sessions/' + sessionId + '/seats')).body.seats;
+    assert.equal(seats.length, 6);
+    assert.ok(seats.every((seat) => seat.status === 'AVAILABLE'));
+    const clients = await Promise.all(
+      [1, 2].map(async (index) => {
+        const admission = await request(
+          'POST',
+          '/admissions',
+          { eventId, sessionId },
+          { 'Idempotency-Key': uuid() },
+        );
+        assert.equal(admission.status, 202);
+        assert.equal(admission.body.status, 'ADMITTED');
+        return {
+          username: 'cliente-' + index + '-' + uuid(),
+          headers: {
+            'X-Admission-Token': admission.body.token,
+            'Idempotency-Key': uuid(),
+            'X-Correlation-Id': uuid(),
           },
-        ],
-      });
-      const entry = retention.resources[0].configEntries.find(
-        (item) => item.configName === 'retention.ms',
-      );
-      assert.equal(entry.configValue, '604800000');
-    } finally {
-      await admin.disconnect();
-    }
-
-    const invalid = uuid();
-    await producer.send({
-      topic: 'etiquete.notifications.commands',
-      messages: [{ key: invalid, value: invalid }],
-    });
-    const invalidRecord = await until(() => dlq.find((item) => item.raw === invalid), Boolean);
-    assert.equal(invalidRecord.attempts, 1);
-    assert.equal(invalidRecord.reason, 'VALIDATION_ERROR');
-
-    const paymentRequest = {
-      orderId: uuid(),
-      reservationId: uuid(),
-      amountCents: 900,
-      currency: 'BRL',
-      method: 'SIMULATED',
-    };
-    const stableKey = { 'Idempotency-Key': uuid() };
-    const acceptedPayment = await api('POST', '/payments', paymentRequest, stableKey);
-    assert.equal(acceptedPayment.status, 'PENDING');
-    const readPayment = () => api('GET', '/payments/' + acceptedPayment.paymentId);
-    await until(readPayment, (value) => value.status === 'SUCCEEDED');
-    assert.deepEqual(await api('POST', '/payments', paymentRequest, stableKey), acceptedPayment);
-    const acceptedRefund = await api('POST', '/payments/' + acceptedPayment.paymentId + '/refund', {
-      reason: 'CUSTOMER_REQUEST',
-    });
-    assert.equal(acceptedRefund.status, 'REFUND_PENDING');
-    await until(readPayment, (value) => value.status === 'REFUNDED');
-
-    async function purchase(seat, expiresInSeconds) {
-      const customer = 'cliente-' + uuid();
-      const selection = [{ sessionId, seatIds: [id(4, seat)] }];
-      const token = await api('POST', '/admissions', { eventId: id(1, 1), sessionId });
-      const admissionHeaders = { 'X-Admission-Token': token.token };
-      const reservation = await api(
-        'POST',
-        '/reservations',
-        { username: customer, items: selection, expiresInSeconds },
-        admissionHeaders,
-      );
-      const accepted = await api(
-        'POST',
-        '/orders',
-        {
-          username: customer,
-          items: selection,
-          reservationId: reservation.reservationId,
-          paymentMethod: 'SIMULATED',
-        },
-        admissionHeaders,
-      );
-      return () => api('GET', '/orders/' + accepted.orderId);
-    }
-
-    config.dependencies.payments.url = await start('payments', 'payment-declined');
-    const declinedOrder = await purchase(3, 600);
-    const declined = await until(declinedOrder, (value) => value.status === 'CANCELLED');
-    assert.equal((await api('GET', '/payments/' + declined.paymentId)).status, 'FAILED');
-    assert.equal((await api('GET', '/reservations/' + declined.reservationId)).status, 'RELEASED');
-
-    config.dependencies.payments.url = await start('payments', 'late-payment');
-    const lateOrder = await purchase(5, 2);
-    const late = await until(lateOrder, (value) => value.status === 'CANCELLED');
-    assert.equal((await api('GET', '/payments/' + late.paymentId)).status, 'REFUNDED');
-    const timeline = await api('GET', '/orders/' + late.orderId + '/timeline');
-    assert.ok(timeline.items.some((step) => step.status === 'REFUND_PENDING'));
-    assert.ok(timeline.items.every((step) => step.status !== 'CONFIRMED'));
-
-    config.dependencies.payments.url = await start('payments', 'refund-failed');
-    const pendingOrder = await purchase(6, 600);
-    const paid = await until(pendingOrder, (value) => value.status === 'CONFIRMED');
-    await api('POST', '/orders/' + paid.orderId + '/cancel', { reason: 'CUSTOMER_REQUEST' });
-    const pending = await until(
-      pendingOrder,
-      (value) => value.sagaStatus === 'MANUAL_INTERVENTION',
+        };
+      }),
     );
-    assert.equal(pending.status, 'REFUND_PENDING');
-    const refundFailure = await until(
-      () =>
-        dlq.find(
-          (row) => row.topic === 'etiquete.payments.commands' && row.raw.includes(paid.orderId),
+    const items = [{ sessionId, seatIds: [seats[0].seatId] }];
+    const attempts = await Promise.all(
+      clients.map((client) =>
+        request('POST', '/reservations', { username: client.username, items }, client.headers),
+      ),
+    );
+    assert.equal(
+      attempts.filter((result) => result.status === 201).length,
+      1,
+      JSON.stringify(attempts),
+    );
+    assert.equal(attempts.filter((result) => result.status === 409).length, 1);
+    const winner = attempts.findIndex((result) => result.status === 201);
+    const client = clients[winner];
+    const reservation = attempts[winner].body;
+    assert.deepEqual(
+      await request('POST', '/reservations', { username: client.username, items }, client.headers),
+      attempts[winner],
+    );
+    const tooMany = await request(
+      'POST',
+      '/reservations',
+      {
+        username: client.username,
+        items: [{ sessionId, seatIds: seats.slice(0, 5).map((seat) => seat.seatId) }],
+      },
+      { ...client.headers, 'Idempotency-Key': uuid() },
+    );
+    assert.equal(tooMany.status, 400);
+    for (const path of [
+      '/reservations/' + reservation.reservationId + '/confirm',
+      '/payments',
+      '/admissions/validate',
+    ]) {
+      assert.equal((await request('POST', path, {}, client.headers)).status, 404);
+    }
+    const orderHeaders = { ...client.headers, 'Idempotency-Key': uuid() };
+    const body = {
+      username: client.username,
+      items,
+      reservationId: reservation.reservationId,
+      paymentMethod: 'SIMULATED',
+    };
+    const pending = await request('POST', '/orders', body, orderHeaders);
+    assert.equal(pending.status, 202, JSON.stringify(pending.body));
+    assert.deepEqual(await request('POST', '/orders', body, orderHeaders), pending);
+    const orderId = pending.body.orderId;
+    const confirmed = (
+      await until(
+        () => request('GET', '/orders/' + orderId),
+        (result) => result.body.status === 'CONFIRMED',
+        'Compra não confirmou',
+      )
+    ).body;
+    assert.equal(confirmed.sagaId, orderId);
+    assert.equal(
+      (await request('GET', '/payments/' + confirmed.paymentId)).body.method,
+      'SIMULATED',
+    );
+    assert.equal(
+      (await request('GET', '/reservations/' + reservation.reservationId)).body.status,
+      'CONFIRMED',
+    );
+    const notificationsPath = '/notifications?username=' + encodeURIComponent(client.username);
+    await until(
+      () => request('GET', notificationsPath),
+      (result) =>
+        result.body.items?.some(
+          (item) => item.orderId === orderId && item.template === 'ORDER_CONFIRMED',
         ),
-      Boolean,
+      'Notificação não chegou',
     );
-    assert.equal(refundFailure.attempts, 3);
-    const refund = JSON.parse(refundFailure.raw);
-    config.dependencies.payments.url = await start('payments', 'happy-path');
-    await producer.send({
-      topic: refundFailure.topic,
-      messages: [
-        {
-          key: paid.orderId,
-          value: JSON.stringify({
-            ...refund,
-            reprocessedAt: new Date().toISOString(),
-            reprocessedBy: 'teste',
-            reprocessCount: 1,
-          }),
-        },
-      ],
-    });
-    await until(pendingOrder, (value) => value.status === 'CANCELLED');
-    assert.ok((await api('GET', '/reservations/' + paid.reservationId)).cancelledAt);
-
-    config.dependencies.notifications.url = await start('notifications', 'notification-failed');
-    const orderId = uuid();
-    const send = envelope(
-      'notification.send',
-      'orders-service',
-      orderId,
-      { orderId, username, template: 'ORDER_CONFIRMED', data: {} },
-      { correlationId },
+    const cancellationHeaders = { 'Idempotency-Key': uuid() };
+    const cancelled = await request(
+      'POST',
+      '/orders/' + orderId + '/cancel',
+      { reason: 'CUSTOMER_REQUEST' },
+      cancellationHeaders,
     );
-    const publish = (event) =>
-      producer.send({
-        topic: 'etiquete.notifications.commands',
-        messages: [{ key: orderId, value: JSON.stringify(event) }],
-      });
-    await publish(send);
-    const record = await until(
-      () => dlq.find((item) => item.raw.includes(send.messageId)),
-      Boolean,
+    assert.equal(cancelled.status, 202);
+    assert.deepEqual(
+      await request(
+        'POST',
+        '/orders/' + orderId + '/cancel',
+        { reason: 'CUSTOMER_REQUEST' },
+        cancellationHeaders,
+      ),
+      cancelled,
     );
-    assert.equal(record.attempts, 3);
-    assert.equal(record.topic, 'etiquete.notifications.commands');
-    assert.equal(record.reason, 'DELIVERY_FAILED');
-    const failed = (await notices()).items.find((item) => item.orderId === orderId);
-    assert.equal(failed.status, 'FAILED');
-
-    config.dependencies.notifications.url = await start('notifications', 'happy-path');
-    const reprocessed = {
-      ...send,
-      reprocessedAt: new Date().toISOString(),
-      reprocessedBy: 'teste',
-      reprocessCount: 1,
-    };
-    await publish(reprocessed);
-    await publish(reprocessed);
-    const recovered = await until(
-      () => api('GET', '/notifications/' + failed.notificationId),
-      (value) => value.status === 'SENT',
+    await until(
+      () => request('GET', '/orders/' + orderId),
+      (result) => result.body.status === 'CANCELLED',
+      'Cancelamento não concluiu',
     );
-    assert.equal(recovered.createdAt, failed.createdAt);
-    assert.equal((await notices()).items.filter((item) => item.orderId === orderId).length, 1);
+    assert.equal(
+      (await request('GET', '/payments/' + confirmed.paymentId)).body.status,
+      'REFUNDED',
+    );
+    await until(
+      () => request('GET', notificationsPath),
+      (result) =>
+        result.body.items?.some(
+          (item) => item.orderId === orderId && item.template === 'ORDER_CANCELLED',
+        ),
+      'Notificação de cancelamento não chegou',
+    );
+    await mkdir('.local', { recursive: true });
+    await writeFile(
+      '.local/integration-state.json',
+      JSON.stringify({
+        eventId,
+        orderId,
+        paymentId: confirmed.paymentId,
+        reservationId: reservation.reservationId,
+        username: client.username,
+      }),
+    );
   },
 );

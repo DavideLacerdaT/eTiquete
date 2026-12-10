@@ -1,5 +1,5 @@
 import { fail, isUuid, notFound, requireValue, uuid } from './contracts.js';
-import { accepted, ok } from '../mocks/core.js';
+import { accepted, ok } from './responses.js';
 
 export const defaultCapacity = 50;
 const tokenTtlMs = 600_000;
@@ -102,7 +102,7 @@ export function createAdmissionHandler({ deps, run, capacity = defaultCapacity }
             sessionId,
             key,
             token: null,
-            readyAt: now + (context.scenario === 'queue' ? 8000 : 0),
+            readyAt: now,
             deadline: now + waitingIdleMs,
           });
 

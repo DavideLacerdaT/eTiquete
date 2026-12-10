@@ -7,7 +7,7 @@ import {
   uuid,
   validateItems,
 } from '../../shared/contracts.js';
-import { accepted } from '../../mocks/core.js';
+import { accepted } from '../../shared/responses.js';
 import { transaction } from '../shared/pg.mjs';
 import {
   appendTimeline,
@@ -201,9 +201,8 @@ async function requestCancellation(client, { orderId, body, context, operation, 
   return { response: accepted(pending), start: true };
 }
 
-// Comandos de escrita do serviço de Pedidos. A SAGA começa em segundo plano (`tasks`)
-// depois que a transação do pedido foi confirmada.
-export function createCommands({ pool, deps, saga, tasks, paymentsByEvent }) {
+// Escritas registram o próximo comando na Outbox da mesma transação.
+export function createCommands({ pool, deps, allowPaymentSimulation = false }) {
   async function createOrder(body, context) {
     requireIdempotencyKey(context);
 
@@ -220,6 +219,13 @@ export function createCommands({ pool, deps, saga, tasks, paymentsByEvent }) {
 
     validateOrderBody(body);
 
+    if (body.paymentSimulation !== undefined) {
+      requireValue(
+        allowPaymentSimulation && ['approve', 'decline', 'delay'].includes(body.paymentSimulation),
+        'Controle de pagamento simulado não habilitado ou inválido.',
+      );
+    }
+
     const reservation = await loadReservation(deps, body, context);
 
     let created;
@@ -227,7 +233,7 @@ export function createCommands({ pool, deps, saga, tasks, paymentsByEvent }) {
     try {
       created = await transaction(pool, async (client) => {
         const outcome = await insertOrder(client, { body, context, reservation, fingerprint });
-        if (outcome.startId && paymentsByEvent) {
+        if (outcome.startId) {
           const order = outcome.response.body;
           const created = envelope(
             'order.created',
@@ -253,6 +259,7 @@ export function createCommands({ pool, deps, saga, tasks, paymentsByEvent }) {
               amountCents: order.amountCents,
               currency: 'BRL',
               method: 'SIMULATED',
+              ...(body.paymentSimulation && { simulation: body.paymentSimulation }),
             },
             { ...context, messageId: created.messageId },
           );
@@ -268,12 +275,6 @@ export function createCommands({ pool, deps, saga, tasks, paymentsByEvent }) {
       }
 
       throw error;
-    }
-
-    if (created.startId && !paymentsByEvent) {
-      const held = await saga.hold(created.startId);
-
-      tasks.run(() => saga.runSaga(created.startId, context, held));
     }
 
     return created.response;
@@ -307,7 +308,7 @@ export function createCommands({ pool, deps, saga, tasks, paymentsByEvent }) {
         operation,
         fingerprint,
       });
-      if (result.start && paymentsByEvent) {
+      if (result.start) {
         const command = envelope(
           'payment.refund',
           'orders-service',
@@ -319,10 +320,6 @@ export function createCommands({ pool, deps, saga, tasks, paymentsByEvent }) {
       }
       return result;
     });
-
-    if (outcome.start && !paymentsByEvent) {
-      tasks.run(() => saga.runCancellation(orderId, context, body.reason));
-    }
 
     return outcome.response;
   }

@@ -2,14 +2,14 @@ import { notFound, uuid } from '../../shared/contracts.js';
 import { validateRefund } from '../../shared/payment-contract.js';
 import { readPayment, reserveCharge, reserveRefund } from './repository.mjs';
 
-export async function processPayment(client, message, { scenario }) {
+export async function processPayment(client, message, { simulator }) {
   const body = message.payload;
 
   if (message.messageType === 'payment.charge') {
     const { payment } = await reserveCharge(client, body);
 
     if (payment.status === 'PENDING') {
-      if (scenario === 'payment-declined') {
+      if ((await simulator.charge(body.simulation)) === 'decline') {
         await client.query(
           "UPDATE payments SET status = 'FAILED', failed_at = now(), failure_code = 'PAYMENT_DECLINED' WHERE payment_id = $1",
           [payment.paymentId],
@@ -40,7 +40,7 @@ export async function processPayment(client, message, { scenario }) {
     const payment = await reserveRefund(client, body.paymentId, body.orderId);
 
     if (payment.status !== 'REFUNDED') {
-      if (scenario === 'refund-failed') {
+      if ((await simulator.refund()) === 'fail') {
         const error = {
           status: 503,
           code: 'DEPENDENCY_UNAVAILABLE',

@@ -5,6 +5,23 @@ export const API_BASE_PATH = '/api/v1';
 // Métodos, destinos e status compartilhados pelo Gateway, cliente React e fixtures.
 // "extension" identifica complementos documentados em desenvolvimento.md.
 export const httpOperations = {
+  createEvent: {
+    method: 'POST',
+    path: '/events',
+    service: 'catalog',
+    status: 202,
+    idempotent: true,
+    admin: true,
+    response: 'eventId',
+  },
+  getEventRegistration: {
+    method: 'GET',
+    path: '/event-registrations/:eventId',
+    service: 'catalog',
+    status: 200,
+    admin: true,
+    response: 'eventId',
+  },
   listEvents: {
     method: 'GET',
     path: '/events',
@@ -40,6 +57,7 @@ export const httpOperations = {
     service: 'reservations',
     status: 200,
     response: 'seats',
+    query: ['section'],
   },
   createAdmission: {
     method: 'POST',
@@ -56,6 +74,7 @@ export const httpOperations = {
     response: 'admissionTokenId',
   },
   validateAdmission: {
+    internal: true,
     method: 'POST',
     path: '/admissions/validate',
     service: 'admissions',
@@ -87,6 +106,7 @@ export const httpOperations = {
     response: 'reservationId',
   },
   confirmReservation: {
+    internal: true,
     method: 'POST',
     path: '/reservations/:reservationId/confirm',
     service: 'reservations',
@@ -94,6 +114,7 @@ export const httpOperations = {
     response: 'reservationId',
   },
   releaseReservation: {
+    internal: true,
     method: 'POST',
     path: '/reservations/:reservationId/release',
     service: 'reservations',
@@ -141,6 +162,7 @@ export const httpOperations = {
     response: 'orderId',
   },
   createPayment: {
+    internal: true,
     method: 'POST',
     path: '/payments',
     service: 'payments',
@@ -156,6 +178,7 @@ export const httpOperations = {
     response: 'paymentId',
   },
   refundPayment: {
+    internal: true,
     method: 'POST',
     path: '/payments/:paymentId/refund',
     service: 'payments',
@@ -178,6 +201,7 @@ export const httpOperations = {
     response: 'notificationId',
   },
   getGatewayServices: {
+    admin: true,
     method: 'GET',
     path: '/_dev/services',
     service: 'gateway',

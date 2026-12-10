@@ -1,0 +1,109 @@
+{
+ "grupo": "grupo_07",
+ "cenario": "idempotencia",
+ "resumo_k6_encontrado": true,
+ "invariantes": [
+  {
+   "invariante": "E5: nenhum assento vendido duas vezes",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: só assentos que existem foram vendidos",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: vendas dentro da capacidade",
+   "ok": true,
+   "valor": "400/1200",
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: nenhuma cobrança duplicada",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: toda cobrança aprovada tem ingresso",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: todo ingresso vendido foi pago",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: valor cobrado igual à soma dos preços",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: uma reserva por chave de idempotência",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "nenhuma venda confirmada ao cliente se perdeu",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "idempotência: no máximo 400 reservas (uma por compra)",
+   "ok": true,
+   "valor": 400,
+   "detalhe": ""
+  },
+  {
+   "invariante": "idempotência: no máximo 400 cobranças (uma por compra)",
+   "ok": true,
+   "valor": 400,
+   "detalhe": ""
+  },
+  {
+   "invariante": "idempotência: repetições devolvem a mesma reserva",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "idempotência: repetição recebe a reserva original, não um conflito",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "idempotência: repetições devolvem o mesmo resultado de pagamento",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  }
+ ],
+ "violacoes": 0,
+ "desempenho": {
+  "duracao_s": 70.6,
+  "requisicoes_por_s": 100.7,
+  "reservar_p95_ms": 140.0,
+  "pagar_p95_ms": 267.1,
+  "listar_p95_ms": 0,
+  "fluxo_p95_ms": 0,
+  "taxa_erro": 0,
+  "erros": 0,
+  "rejeicoes_controladas": 0,
+  "reservas_ok": 400,
+  "conflitos": 0,
+  "pagamentos_aprovados": 400,
+  "pagamentos_recusados": 0,
+  "assentos_vendidos": 400,
+  "vendas_confirmadas_cliente": 400
+ }
+}

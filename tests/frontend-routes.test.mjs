@@ -4,6 +4,15 @@ import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
+import { createMockNetwork } from './support/doubles/network.js';
+import { createMockTransport } from './support/transport.mjs';
+import { createApiClient } from '../frontend/src/services/http-client.js';
+import { createCatalogService } from '../frontend/src/services/catalog.js';
+import { createAdmissionsService } from '../frontend/src/services/admissions.js';
+import { createReservationsService } from '../frontend/src/services/reservations.js';
+import { createOrdersService } from '../frontend/src/services/orders.js';
+import { createPaymentsService } from '../frontend/src/services/payments.js';
+import { createNotificationsService } from '../frontend/src/services/notifications.js';
 
 test('rotas React navegam, preservam filtros, isolam falhas e concluem checkout', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' });
@@ -73,6 +82,18 @@ test('rotas React navegam, preservam filtros, isolam falhas e concluem checkout'
   try {
     const { default: App } = await server.ssrLoadModule('/src/App.jsx');
     const api = await server.ssrLoadModule('/src/api.js');
+    const request = createApiClient(createMockTransport(createMockNetwork({ delay: 1 })));
+    for (const [name, factory] of Object.entries({
+      catalog: createCatalogService,
+      admissions: createAdmissionsService,
+      reservations: createReservationsService,
+      orders: createOrdersService,
+      payments: createPaymentsService,
+      notifications: createNotificationsService,
+    })) {
+      Object.assign(api[name], factory(request));
+    }
+    api.setCustomer('marina');
     const originalListOrders = api.orders.list;
     let orderCalls = 0;
 

@@ -64,14 +64,13 @@ jobs:
       - name: Validar arquivos Compose
         run: |
           docker compose config --quiet
-          docker compose --profile microservices -f docker-compose.yml -f docker-compose.integration.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.integration.yml config --quiet
 
-          sed -E 's/^([A-Z_]+_PASSWORD)=$/\1=ci-descartavel/' .env.production.example > "$RUNNER_TEMP/prod.env"
+          sed -E 's/^([A-Z_]+_(PASSWORD|TOKEN))=$/\1=ci-descartavel/' .env.production.example > "$RUNNER_TEMP/prod.env"
           {
             cat deploy/infra-images.env
             echo "SERVICES_IMAGE=$IMAGE_PREFIX/services:$GITHUB_SHA"
             echo "FRONTEND_IMAGE=$IMAGE_PREFIX/frontend:$GITHUB_SHA"
-            echo "BACKEND_IMAGE=$IMAGE_PREFIX/backend:$GITHUB_SHA"
           } > "$RUNNER_TEMP/release.env"
           docker compose --env-file "$RUNNER_TEMP/prod.env" --env-file "$RUNNER_TEMP/release.env" \
             -f docker-compose.prod.yml config --quiet
@@ -79,25 +78,46 @@ jobs:
       - name: Build do frontend
         run: pnpm build
 
-      - name: Subir PostgreSQL e Kafka descartáveis
-        run: docker compose up -d --wait --wait-timeout 240 postgres kafka
+      - name: Integração completa com PostgreSQL e Kafka
+        run: |
+          stack=(docker compose -p etiquete-test -f docker-compose.yml -f docker-compose.integration.yml)
+          "${stack[@]}" build catalog checks frontend
+          "${stack[@]}" up -d --wait --wait-timeout 300
+          "${stack[@]}" run --rm checks pnpm test
 
-      - name: Testes de contrato e integração
-        env:
-          RESERVATIONS_TEST_DATABASE_URL: postgresql://etiquete:etiquete@127.0.0.1:5432/reservation
-          ORDERS_TEST_DATABASE_URL: postgresql://etiquete:etiquete@127.0.0.1:5432/orders
-          PAYMENTS_TEST_DATABASE_URL: postgresql://etiquete:etiquete@127.0.0.1:5432/payment
-          NOTIFICATIONS_TEST_DATABASE_URL: postgresql://etiquete:etiquete@127.0.0.1:5432/notification
-          KAFKA_TEST_BROKERS: 127.0.0.1:9092
-        run: pnpm test
-
-      - name: Parar dependências
+      - name: Diagnóstico e limpeza
         if: always()
-        run: docker compose down --volumes
+        run: |
+          docker compose -p etiquete-test -f docker-compose.yml -f docker-compose.integration.yml logs --no-color --tail 60
+          docker compose -p etiquete-test -f docker-compose.yml -f docker-compose.integration.yml down --volumes
+
+  load:
+    name: Venda concorrente — kit oficial
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Seis cenários oficiais, perfil leve
+        run: node kit-avaliacao/etiquete/run.mjs leve
+      - name: Guardar resultados e diagnósticos
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: avaliacao-concorrencia
+          path: kit-avaliacao/resultados/
+          retention-days: 30
+      - name: Limpar stack descartável
+        if: always()
+        run: docker compose -p etiquete-carga -f docker-compose.yml -f docker-compose.load.yml down --volumes --remove-orphans
 
   images:
     name: Imagens linux/amd64
-    needs: test
+    needs: [test, load]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -106,7 +126,6 @@ jobs:
     outputs:
       services: ${{ steps.services.outputs.digest }}
       frontend: ${{ steps.frontend.outputs.digest }}
-      backend: ${{ steps.backend.outputs.digest }}
       infra: ${{ steps.infra.outputs.json }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -157,22 +176,6 @@ jobs:
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,scope=frontend,mode=max
 
-      - name: Backend legado
-        id: backend
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: backend
-          platforms: linux/amd64
-          push: ${{ env.PUBLISH == 'true' }}
-          load: ${{ env.PUBLISH != 'true' }}
-          provenance: false
-          tags: ${{ env.IMAGE_PREFIX }}/backend:${{ github.sha }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=backend
-          cache-to: type=gha,scope=backend,mode=max
-
       - name: Fixar imagens de infraestrutura por digest
         id: infra
         run: |
@@ -197,7 +200,6 @@ jobs:
           INFRA: ${{ steps.infra.outputs.json }}
           SERVICES_DIGEST: ${{ steps.services.outputs.digest }}
           FRONTEND_DIGEST: ${{ steps.frontend.outputs.digest }}
-          BACKEND_DIGEST: ${{ steps.backend.outputs.digest }}
         run: |
           app_ref() {
             local reference="$IMAGE_PREFIX/$1:$GITHUB_SHA"
@@ -213,11 +215,10 @@ jobs:
             jq -r 'to_entries[] | "\(.key)=\(.value.reference)@\(.value.digest)"' <<<"$INFRA"
             echo "SERVICES_IMAGE=$(app_ref services "$SERVICES_DIGEST")"
             echo "FRONTEND_IMAGE=$(app_ref frontend "$FRONTEND_DIGEST")"
-            echo "BACKEND_IMAGE=$(app_ref backend "$BACKEND_DIGEST")"
           } > "$RUNNER_TEMP/release.env"
 
           while IFS= read -r line; do
-            if [[ "$line" =~ ^[A-Z_]+_PASSWORD=$ ]]; then
+            if [[ "$line" =~ ^[A-Z_]+_(PASSWORD|TOKEN)=$ ]]; then
               line="${line}$(openssl rand -hex 16)"
             fi
 
@@ -254,7 +255,6 @@ jobs:
       INFRA: ${{ needs.images.outputs.infra }}
       SERVICES_DIGEST: ${{ needs.images.outputs.services }}
       FRONTEND_DIGEST: ${{ needs.images.outputs.frontend }}
-      BACKEND_DIGEST: ${{ needs.images.outputs.backend }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -279,10 +279,9 @@ jobs:
       - name: Gerar pacote e manifesto
         if: steps.head.outputs.publish == 'true'
         run: |
-          for digest in "$SERVICES_DIGEST" "$FRONTEND_DIGEST" "$BACKEND_DIGEST"; do
+          for digest in "$SERVICES_DIGEST" "$FRONTEND_DIGEST"; do
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           done
-
           mkdir -p "$RUNNER_TEMP/release"
           tar --sort=name --owner=0 --group=0 --numeric-owner \
             --mtime="@$(git log -1 --format=%ct)" \
@@ -301,7 +300,6 @@ jobs:
             --arg bundle "$bundle_sha" \
             --arg services "$SERVICES_DIGEST" \
             --arg frontend "$FRONTEND_DIGEST" \
-            --arg backend "$BACKEND_DIGEST" \
             --argjson infra "$INFRA" '
             def official($variable; $key):
               $infra[$variable].reference | capture("^(?<image>[^:]+):(?<tag>.+)$")
@@ -317,8 +315,7 @@ jobs:
               images: (
                 {
                   services: {image: "\($prefix)/services", tag: $sha, digest: $services},
-                  frontend: {image: "\($prefix)/frontend", tag: $sha, digest: $frontend},
-                  backend: {image: "\($prefix)/backend", tag: $sha, digest: $backend}
+                  frontend: {image: "\($prefix)/frontend", tag: $sha, digest: $frontend}
                 }
                 + official("POSTGRES_IMAGE"; "postgres")
                 + official("KAFKA_IMAGE"; "kafka")

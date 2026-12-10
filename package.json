@@ -6,14 +6,14 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "dev": "node scripts/dev.mjs",
+    "dev": "vite --config frontend/vite.config.js",
     "dev:frontend": "vite --config frontend/vite.config.js",
     "dev:gateway": "node services/gateway/server.mjs",
     "dev:service": "node services/server.mjs",
-    "dev:mocks": "node scripts/mock-hub.mjs",
     "fixtures": "node scripts/export-fixtures.mjs",
     "build": "vite build --config frontend/vite.config.js",
     "test": "node --env-file-if-exists=.env --test tests/*.test.mjs",
+    "test:load": "node kit-avaliacao/etiquete/run.mjs",
     "format": "prettier --write \"**/*.{js,jsx,mjs,cjs,css,html,json,yml,yaml}\"",
     "format:check": "prettier --check \"**/*.{js,jsx,mjs,cjs,css,html,json,yml,yaml}\"",
     "preview": "vite preview --config frontend/vite.config.js --host 127.0.0.1"

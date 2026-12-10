@@ -1,19 +1,20 @@
 import { isUuid, notFound, paginate } from '../../shared/contracts.js';
-import { ok } from '../../mocks/core.js';
+import { ok } from '../../shared/responses.js';
 import { openDatabase, transaction } from '../shared/pg.mjs';
 import { createProcessor } from '../shared/messages.mjs';
 import { createCommands } from './commands.mjs';
 import { createReservationConsumer } from './consume.mjs';
 import { createHold } from './hold.mjs';
-import { expire, readReservation, seedDemo } from './repository.mjs';
+import { expire, readReservation } from './repository.mjs';
 import { createTransition } from './states.mjs';
 
-async function listSeats(client, sessionId) {
+async function listSeats(client, sessionId, section) {
   const { rows } = await client.query(
     `SELECT seat_id AS "seatId", section, seat_row AS "row", seat_number AS number,
      status, price_cents AS "priceCents" FROM seats
-     WHERE session_id = $1 ORDER BY section, seat_row, seat_number`,
-    [sessionId],
+     WHERE session_id = $1 AND ($2::text IS NULL OR section = $2)
+     ORDER BY section, seat_row, seat_number`,
+    [sessionId, section],
   );
 
   if (!rows.length) {
@@ -45,7 +46,7 @@ async function listReservations(client, query) {
 
 // Fachada do serviço de Reservas: abre o banco, monta os módulos e roteia as requisições.
 export async function openPostgresReservations(env, timeoutMs, deps, options = {}) {
-  const publishEvents = env.MESSAGING_MODE === 'kafka';
+  const publishEvents = true;
 
   const pool = await openDatabase({
     label: 'Reservations',
@@ -55,7 +56,6 @@ export async function openPostgresReservations(env, timeoutMs, deps, options = {
     lockId: 3013,
     schemaUrl: new URL('./schema.sql', import.meta.url),
     messaging: publishEvents,
-    seed: env.RESERVATIONS_SEED_DEMO === 'true' ? seedDemo : null,
   });
 
   const hold = createHold(pool, deps, publishEvents);
@@ -94,7 +94,7 @@ export async function openPostgresReservations(env, timeoutMs, deps, options = {
           parts[2] === 'seats' &&
           parts.length === 3
         ) {
-          return listSeats(client, parts[1]);
+          return listSeats(client, parts[1], query.get('section'));
         }
 
         if (method === 'GET' && parts[0] === 'reservations' && parts.length === 2) {

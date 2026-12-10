@@ -66,7 +66,7 @@ export function validateItems(items) {
     }
   }
 
-  requireValue(keys.length <= 2, 'Cada compra permite até 2 ingressos.');
+  requireValue(keys.length <= 4, 'Cada compra permite até 4 ingressos.');
 
   requireValue(new Set(keys).size === keys.length, 'Não repita o mesmo assento.');
 

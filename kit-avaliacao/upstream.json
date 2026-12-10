@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/rkulesza/esd-carga-tickets",
+  "commit": "07ef200c101a72704803e37da8247a0d7e0d4152",
+  "files": {
+    "dados/carga.json": "79b93bbb7982d434a3df71f0427327e635a65b6923a6e287ba86db8518b9ffac",
+    "dados/gerar_dados.py": "03ae59dc4d0c817f45c29a3626e8badb24ab6eaaeaf969e3e216c632fbbb285c",
+    "dados/roteiro_carga.json": "48ff723be44d1b5403e63696dfedd9622b68d08b2755ce9054b586fd94ec88da",
+    "dados/roteiro_compensacao.json": "eadd922b319ab28dc81be982ebde9ea847c7fe0b8d279be6140a2f486e80f4c2",
+    "dados/roteiro_corrida.json": "9f2d7f09f0f05796173b9de2d4e14bf5312075da2431cf90838371e3bb0ce456",
+    "dados/roteiro_expiracao.json": "6c0be19cba38db325b12e5f080661901ef14141e2f9e6e7c7ad5830b9287d713",
+    "dados/roteiro_idempotencia.json": "648458828a776610853d7f6d5b8aba88235e2fa9da4d9f6d6812d06af360bfa3",
+    "testes/cenarios.js": "195986a29ee86fc702b269ce1d1845970680e5cc29945c350886cc2b81781a74",
+    "verificador/consolidar.py": "26693f995d8976656d37fc557e47c143bfcc31bb118790b5b3d47bd76508e5c8"
+  },
+  "verifierSha256": "ee22ae3c4b462e00cafaac9e9b8e9a021b35a0a5e9c7139924543ee82e2afc29"
+}

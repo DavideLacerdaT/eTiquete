@@ -4,3 +4,7 @@ frontend/dist/
 coverage/
 pnpm-lock.yaml
 entregas/
+kit-avaliacao/dados/
+kit-avaliacao/testes/cenarios.js
+kit-avaliacao/resultados/
+kit-avaliacao/relatorios/

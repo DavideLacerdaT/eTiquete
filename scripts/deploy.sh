@@ -172,7 +172,8 @@ validate_manifest() {
     and .compose.file == "docker-compose.prod.yml"
     and .compose.bundle == $bundle
     and (.compose.sha256 | test("^[0-9a-f]{64}$"))
-    and (.images | keys | sort) == (["backend", "frontend", "kafka", "nginx", "postgres", "redis", "services"])
+    and ((.images | keys | sort) == ["frontend", "kafka", "nginx", "postgres", "redis", "services"]
+      or (.images | keys | sort) == ["backend", "frontend", "kafka", "nginx", "postgres", "redis", "services"])
   ' "$manifest" >/dev/null; then
     reject "Manifesto de $tag inválido ou de outro repositório."
   fi
@@ -180,6 +181,10 @@ validate_manifest() {
   : >"$output"
 
   for name in "${!IMAGE_VARIABLES[@]}"; do
+    # Compatibilidade com rollback para releases antigas; novas releases não contêm backend.
+    if [[ "$name" == backend ]] && ! jq -e '.images.backend' "$manifest" >/dev/null; then
+      continue
+    fi
     image=$(jq -r --arg name "$name" '.images[$name].image' "$manifest")
     image_tag=$(jq -r --arg name "$name" '.images[$name].tag' "$manifest")
     digest=$(jq -r --arg name "$name" '.images[$name].digest' "$manifest")

@@ -1,242 +1,193 @@
-x-development-service: &development-service
+name: etiquete
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+x-service: &service
+  image: etiquete-services:${IMAGE_TAG:-local}
   build:
     context: .
     dockerfile: services/Dockerfile
+    target: runtime
   restart: unless-stopped
-  networks: [etiquete]
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  stop_grace_period: 30s
+  networks: [internal]
+  logging: *logging
+  healthcheck:
+    test: ['CMD-SHELL', 'wget -q -O /dev/null "http://127.0.0.1:$$PORT/health"']
+    interval: 10s
+    timeout: 8s
+    retries: 10
+    start_period: 60s
+  depends_on: &ready
+    postgres:
+      condition: service_healthy
+    kafka:
+      condition: service_healthy
 
-x-dependencies: &dependencies
-  DATA_MODE: ${DATA_MODE:-mock}
-  MOCK_SCENARIO: ${MOCK_SCENARIO:-happy-path}
-  DEPENDENCY_TIMEOUT_MS: ${DEPENDENCY_TIMEOUT_MS:-10000}
-  MESSAGING_MODE: ${MESSAGING_MODE:-mock}
+x-environment: &environment
+  HOST: 0.0.0.0
+  DEPENDENCY_TIMEOUT_MS: ${DEPENDENCY_TIMEOUT_MS:-15000}
+  INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-local-internal-change-before-exposing}
   KAFKA_BROKERS: kafka:9092
-  CATALOG_MODE: ${CATALOG_MODE:-${DATA_MODE:-mock}}
+  PGHOST: postgres
   CATALOG_URL: http://catalog:3011
-  ADMISSIONS_MODE: ${ADMISSIONS_MODE:-${DATA_MODE:-mock}}
   ADMISSIONS_URL: http://admissions:3012
-  RESERVATIONS_MODE: ${RESERVATIONS_MODE:-${DATA_MODE:-mock}}
   RESERVATIONS_URL: http://reservations:3013
-  ORDERS_MODE: ${ORDERS_MODE:-${DATA_MODE:-mock}}
   ORDERS_URL: http://orders:3014
-  PAYMENTS_MODE: ${PAYMENTS_MODE:-${DATA_MODE:-mock}}
   PAYMENTS_URL: http://payments:3015
-  NOTIFICATIONS_MODE: ${NOTIFICATIONS_MODE:-${DATA_MODE:-mock}}
   NOTIFICATIONS_URL: http://notifications:3016
 
 services:
   frontend:
+    image: etiquete-frontend:${IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: frontend/Dockerfile
     restart: unless-stopped
-    expose:
-      - '80'
-    networks:
-      - etiquete
-
-  gateway:
-    <<: *development-service
-    command: ['node', 'services/gateway/server.mjs']
-    environment:
-      <<: *dependencies
-      PORT: 3001
-      MOCK_BASE_URL: http://mock-hub:3090
-    depends_on: [mock-hub]
+    networks: [edge]
+    logging: *logging
     healthcheck:
-      test:
-        [
-          'CMD',
-          'node',
-          '-e',
-          "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
       interval: 10s
       timeout: 3s
       retries: 5
 
-  mock-hub:
-    <<: *development-service
-    command: ['node', 'scripts/mock-hub.mjs']
+  gateway:
+    <<: *service
+    command: ['node', 'services/gateway/server.mjs']
     environment:
-      <<: *dependencies
-      PORT: 3090
+      <<: *environment
+      PORT: 3001
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-local-organizer-change-before-exposing}
+    networks: [edge, internal]
+    depends_on:
+      catalog:
+        condition: service_healthy
+      admissions:
+        condition: service_healthy
+      reservations:
+        condition: service_healthy
+      orders:
+        condition: service_healthy
+      payments:
+        condition: service_healthy
+      notifications:
+        condition: service_healthy
 
   catalog:
-    <<: *development-service
-    profiles: [microservices]
+    <<: *service
     environment:
-      <<: *dependencies
+      <<: *environment
       SERVICE_NAME: catalog
-      MOCK_BASE_URL: http://mock-hub:3090
-      CATALOG_DATABASE_URL: ${CATALOG_DATABASE_URL:-}
-      CATALOG_REDIS_URL: ${CATALOG_REDIS_URL-redis://redis:6379}
+      PORT: 3011
+      PGUSER: catalog_app
+      PGPASSWORD: ${CATALOG_PASSWORD:-local-catalog}
+      CATALOG_REDIS_URL: redis://redis:6379
       CATALOG_CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS:-60}
-      PGHOST: postgres
-      PGUSER: ${POSTGRES_USER:-etiquete}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
-      CATALOG_SEED_DEMO: ${CATALOG_SEED_DEMO:-false}
     depends_on:
-      postgres:
-        condition: service_healthy
+      <<: *ready
       redis:
-        condition: service_started
-        required: false
-    ports: ['127.0.0.1:3011:3011']
-
-  redis:
-    image: redis:7-alpine
-    profiles: [microservices]
-    restart: unless-stopped
-    command:
-      ['redis-server', '--save', '', '--maxmemory', '64mb', '--maxmemory-policy', 'allkeys-lru']
-    networks: [etiquete]
+        condition: service_healthy
 
   admissions:
-    <<: *development-service
-    profiles: [microservices]
+    <<: *service
     environment:
-      <<: *dependencies
+      <<: *environment
       SERVICE_NAME: admissions
-      MOCK_BASE_URL: http://mock-hub:3090
-      ADMISSIONS_DATABASE_URL: ${ADMISSIONS_DATABASE_URL:-}
+      PORT: 3012
+      PGUSER: admissions_app
+      PGPASSWORD: ${ADMISSIONS_PASSWORD:-local-admissions}
       ADMISSIONS_MAX_ACTIVE: ${ADMISSIONS_MAX_ACTIVE:-50}
-      PGHOST: postgres
-      PGUSER: ${POSTGRES_USER:-etiquete}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    ports: ['127.0.0.1:3012:3012']
 
   reservations:
-    <<: *development-service
-    profiles: [microservices]
+    <<: *service
     environment:
-      <<: *dependencies
+      <<: *environment
       SERVICE_NAME: reservations
-      MOCK_BASE_URL: http://mock-hub:3090
-      RESERVATIONS_DATABASE_URL: ${RESERVATIONS_DATABASE_URL:-}
-      RESERVATIONS_SEED_DEMO: ${RESERVATIONS_SEED_DEMO:-false}
-      PGHOST: postgres
-      PGUSER: ${POSTGRES_USER:-etiquete}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    ports: ['127.0.0.1:3013:3013']
+      PORT: 3013
+      PGUSER: reservations_app
+      PGPASSWORD: ${RESERVATIONS_PASSWORD:-local-reservations}
 
   orders:
-    <<: *development-service
-    profiles: [microservices]
+    <<: *service
     environment:
-      <<: *dependencies
+      <<: *environment
       SERVICE_NAME: orders
-      MOCK_BASE_URL: http://mock-hub:3090
-      ORDERS_DATABASE_URL: ${ORDERS_DATABASE_URL:-}
-      ORDERS_SEED_DEMO: ${ORDERS_SEED_DEMO:-false}
-      PGHOST: postgres
-      PGUSER: ${POSTGRES_USER:-etiquete}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    ports: ['127.0.0.1:3014:3014']
+      PORT: 3014
+      PGUSER: orders_app
+      PGPASSWORD: ${ORDERS_PASSWORD:-local-orders}
 
   payments:
-    <<: *development-service
-    profiles: [microservices]
+    <<: *service
     environment:
-      <<: *dependencies
+      <<: *environment
       SERVICE_NAME: payments
-      MOCK_BASE_URL: http://mock-hub:3090
-      PAYMENTS_DATABASE_URL: ${PAYMENTS_DATABASE_URL:-}
-      PAYMENTS_SEED_DEMO: ${PAYMENTS_SEED_DEMO:-false}
-      PGHOST: postgres
-      PGUSER: ${POSTGRES_USER:-etiquete}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    ports: ['127.0.0.1:3015:3015']
+      PORT: 3015
+      PGUSER: payments_app
+      PGPASSWORD: ${PAYMENTS_PASSWORD:-local-payments}
+      SIMULATED_PAYMENT_RESULT: ${SIMULATED_PAYMENT_RESULT:-approve}
+      SIMULATED_PAYMENT_DELAY_MS: ${SIMULATED_PAYMENT_DELAY_MS:-0}
+      SIMULATED_REFUND_RESULT: ${SIMULATED_REFUND_RESULT:-approve}
 
   notifications:
-    <<: *development-service
-    profiles: [microservices]
+    <<: *service
     environment:
-      <<: *dependencies
+      <<: *environment
       SERVICE_NAME: notifications
-      MOCK_BASE_URL: http://mock-hub:3090
-      NOTIFICATIONS_DATABASE_URL: ${NOTIFICATIONS_DATABASE_URL:-}
-      NOTIFICATIONS_SEED_DEMO: ${NOTIFICATIONS_SEED_DEMO:-false}
-      PGHOST: postgres
-      PGUSER: ${POSTGRES_USER:-etiquete}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-etiquete}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    ports: ['127.0.0.1:3016:3016']
-
-  backend:
-    build:
-      context: ./backend
-    restart: unless-stopped
-    expose:
-      - '3000'
-    healthcheck:
-      test:
-        [
-          'CMD',
-          'node',
-          '-e',
-          "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
-        ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - etiquete
+      PORT: 3016
+      PGUSER: notifications_app
+      PGPASSWORD: ${NOTIFICATIONS_PASSWORD:-local-notifications}
 
   postgres:
     image: postgres:16-alpine
-    container_name: etiquete-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-etiquete}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-etiquete}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-bootstrap}
       POSTGRES_DB: ${POSTGRES_DB:-etiquete}
-    ports:
-      - '${POSTGRES_PORT:-5432}:5432'
+      CATALOG_PASSWORD: ${CATALOG_PASSWORD:-local-catalog}
+      ADMISSIONS_PASSWORD: ${ADMISSIONS_PASSWORD:-local-admissions}
+      RESERVATIONS_PASSWORD: ${RESERVATIONS_PASSWORD:-local-reservations}
+      ORDERS_PASSWORD: ${ORDERS_PASSWORD:-local-orders}
+      PAYMENTS_PASSWORD: ${PAYMENTS_PASSWORD:-local-payments}
+      NOTIFICATIONS_PASSWORD: ${NOTIFICATIONS_PASSWORD:-local-notifications}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./docker/postgres/init/01-databases.sql:/docker-entrypoint-initdb.d/01-databases.sql:ro
+      - ./docker/postgres/production-roles.sh:/docker-entrypoint-initdb.d/02-roles.sh:ro
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-etiquete} -d ${POSTGRES_DB:-etiquete}']
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 5s
-      retries: 10
-    networks:
-      - etiquete
+      retries: 12
+    networks: [internal]
+    logging: *logging
 
   kafka:
     image: apache/kafka:4.4.0
-    container_name: etiquete-kafka
+    restart: unless-stopped
     hostname: kafka
     user: '0:0'
-    restart: unless-stopped
     entrypoint:
-      - /__cacert_entrypoint.sh
-      - bash
-      - -c
-      - mkdir -p /tmp/kraft-combined-logs && chown -R appuser:appuser /tmp/kraft-combined-logs && exec su -s /bin/bash appuser -c "exec /etc/kafka/docker/run"
-    ports:
-      - '${KAFKA_PORT:-9092}:9094'
+      [
+        '/bin/bash',
+        '-c',
+        'mkdir -p /var/lib/kafka/data && chown -R appuser:appuser /var/lib/kafka/data && exec su -s /bin/bash appuser -c "exec /etc/kafka/docker/run"',
+      ]
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT://:9092,PLAINTEXT_HOST://:9094
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:${KAFKA_PORT:-9092}
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT://:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
@@ -246,41 +197,71 @@ services:
       KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_RETENTION_BYTES: 268435456
+      KAFKA_HEAP_OPTS: '-Xms256m -Xmx512m'
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
       CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
-    volumes:
-      - kafka_data:/tmp/kraft-combined-logs
+    volumes: [kafka_data:/var/lib/kafka/data]
     healthcheck:
       test:
-        ['CMD-SHELL', '/opt/kafka/bin/kafka-cluster.sh api-versions --bootstrap-server kafka:9092']
+        [
+          'CMD-SHELL',
+          'KAFKA_HEAP_OPTS="-Xms32m -Xmx96m" /opt/kafka/bin/kafka-cluster.sh api-versions --bootstrap-server kafka:9092 >/dev/null',
+        ]
       interval: 10s
-      timeout: 10s
-      retries: 10
+      timeout: 15s
+      retries: 15
       start_period: 40s
-    networks:
-      - etiquete
+    networks: [internal]
+    logging: *logging
 
-  nginx:
-    image: nginx:1.27-alpine
-    container_name: etiquete-nginx
+  redis:
+    image: redis:7-alpine
     restart: unless-stopped
-    depends_on: [frontend, backend, gateway]
-    ports:
-      - '${NGINX_PORT:-8080}:80'
-    volumes:
-      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    command:
+      [
+        'redis-server',
+        '--save',
+        '',
+        '--appendonly',
+        'no',
+        '--maxmemory',
+        '64mb',
+        '--maxmemory-policy',
+        'allkeys-lru',
+      ]
     healthcheck:
-      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/health']
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 10s
       timeout: 3s
       retries: 5
-    networks:
-      - etiquete
+    networks: [internal]
+    logging: *logging
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports: ['127.0.0.1:${NGINX_PORT:-8080}:80']
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      frontend:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/health']
+      interval: 10s
+      timeout: 8s
+      retries: 5
+    networks: [edge]
+    logging: *logging
 
 volumes:
   postgres_data:
   kafka_data:
-
 networks:
-  etiquete:
-    driver: bridge
+  edge:
+  internal:
+    internal: true

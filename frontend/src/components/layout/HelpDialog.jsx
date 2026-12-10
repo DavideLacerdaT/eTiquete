@@ -12,7 +12,7 @@ export default function HelpDialog({ onClose }) {
         </li>
 
         <li>
-          <strong>Escolha até 2 lugares.</strong>
+          <strong>Escolha até 4 lugares.</strong>
 
           <p>Após a admissão, seus lugares ficam reservados por até 10 minutos.</p>
         </li>

@@ -16,6 +16,8 @@ x-domain-service: &domain-service
   image: ${SERVICES_IMAGE:?SERVICES_IMAGE vem do manifesto da release}
   restart: unless-stopped
   init: true
+  cap_drop: [ALL]
+  stop_grace_period: 30s
   read_only: true
   tmpfs:
     - /tmp
@@ -33,7 +35,7 @@ x-domain-service: &domain-service
     # /health consulta o PostgreSQL do domínio; falha se o banco não responder.
     test: ['CMD-SHELL', 'wget -q -O /dev/null "http://127.0.0.1:$$PORT/health"']
     interval: 15s
-    timeout: 5s
+    timeout: 8s
     retries: 5
     start_period: 60s
   depends_on: &domain-dependencies
@@ -45,21 +47,15 @@ x-domain-service: &domain-service
 x-live-dependencies: &live-dependencies
   NODE_ENV: production
   HOST: 0.0.0.0
-  DATA_MODE: live
+  INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?defina INTERNAL_API_TOKEN}
   DEPENDENCY_TIMEOUT_MS: ${DEPENDENCY_TIMEOUT_MS:-15000}
   KAFKA_BROKERS: kafka:9092
   PGHOST: postgres
-  CATALOG_MODE: live
   CATALOG_URL: http://catalog:3011
-  ADMISSIONS_MODE: live
   ADMISSIONS_URL: http://admissions:3012
-  RESERVATIONS_MODE: live
   RESERVATIONS_URL: http://reservations:3013
-  ORDERS_MODE: live
   ORDERS_URL: http://orders:3014
-  PAYMENTS_MODE: live
   PAYMENTS_URL: http://payments:3015
-  NOTIFICATIONS_MODE: live
   NOTIFICATIONS_URL: http://notifications:3016
 
 services:
@@ -74,8 +70,6 @@ services:
     depends_on:
       frontend:
         condition: service_healthy
-      backend:
-        condition: service_healthy
       gateway:
         condition: service_healthy
     networks:
@@ -89,7 +83,7 @@ services:
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/health']
       interval: 10s
-      timeout: 3s
+      timeout: 8s
       retries: 5
 
   frontend:
@@ -106,28 +100,7 @@ services:
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
       interval: 10s
-      timeout: 3s
-      retries: 5
-
-  backend:
-    image: ${BACKEND_IMAGE:?BACKEND_IMAGE vem do manifesto da release}
-    restart: unless-stopped
-    init: true
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    networks:
-      - edge
-    logging: *logging
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 128M
-    healthcheck:
-      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:3000/health']
-      interval: 10s
-      timeout: 5s
+      timeout: 8s
       retries: 5
 
   gateway:
@@ -136,11 +109,12 @@ services:
     environment:
       <<: *live-dependencies
       PORT: 3001
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:?defina ADMIN_API_TOKEN}
     # O Gateway faz somente HTTP síncrono; comandos da SAGA saem dos domínios via Kafka.
     healthcheck:
       test: ['CMD-SHELL', 'wget -q -O /dev/null "http://127.0.0.1:$$PORT/health"']
       interval: 15s
-      timeout: 5s
+      timeout: 8s
       retries: 5
       start_period: 20s
     networks:
@@ -165,14 +139,12 @@ services:
     command: ['node', 'services/server.mjs', 'catalog']
     environment:
       <<: *live-dependencies
-      MESSAGING_MODE: kafka
       SERVICE_NAME: catalog
       PORT: 3011
       PGUSER: catalog_app
       PGPASSWORD: ${CATALOG_PASSWORD:?defina CATALOG_PASSWORD}
       CATALOG_REDIS_URL: redis://redis:6379
       CATALOG_CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS:-60}
-      CATALOG_SEED_DEMO: ${CATALOG_SEED_DEMO:-false}
     depends_on:
       <<: *domain-dependencies
       redis:
@@ -183,7 +155,6 @@ services:
     command: ['node', 'services/server.mjs', 'admissions']
     environment:
       <<: *live-dependencies
-      MESSAGING_MODE: kafka
       SERVICE_NAME: admissions
       PORT: 3012
       PGUSER: admissions_app
@@ -195,48 +166,43 @@ services:
     command: ['node', 'services/server.mjs', 'reservations']
     environment:
       <<: *live-dependencies
-      MESSAGING_MODE: kafka
       SERVICE_NAME: reservations
       PORT: 3013
       PGUSER: reservations_app
       PGPASSWORD: ${RESERVATIONS_PASSWORD:?defina RESERVATIONS_PASSWORD}
-      RESERVATIONS_SEED_DEMO: ${RESERVATIONS_SEED_DEMO:-false}
 
   orders:
     <<: *domain-service
     command: ['node', 'services/server.mjs', 'orders']
     environment:
       <<: *live-dependencies
-      MESSAGING_MODE: kafka
       SERVICE_NAME: orders
       PORT: 3014
       PGUSER: orders_app
       PGPASSWORD: ${ORDERS_PASSWORD:?defina ORDERS_PASSWORD}
-      ORDERS_SEED_DEMO: ${ORDERS_SEED_DEMO:-false}
 
   payments:
     <<: *domain-service
     command: ['node', 'services/server.mjs', 'payments']
     environment:
       <<: *live-dependencies
-      MESSAGING_MODE: kafka
       SERVICE_NAME: payments
       PORT: 3015
+      SIMULATED_PAYMENT_RESULT: ${SIMULATED_PAYMENT_RESULT:-approve}
+      SIMULATED_PAYMENT_DELAY_MS: ${SIMULATED_PAYMENT_DELAY_MS:-0}
+      SIMULATED_REFUND_RESULT: ${SIMULATED_REFUND_RESULT:-approve}
       PGUSER: payments_app
       PGPASSWORD: ${PAYMENTS_PASSWORD:?defina PAYMENTS_PASSWORD}
-      PAYMENTS_SEED_DEMO: ${PAYMENTS_SEED_DEMO:-false}
 
   notifications:
     <<: *domain-service
     command: ['node', 'services/server.mjs', 'notifications']
     environment:
       <<: *live-dependencies
-      MESSAGING_MODE: kafka
       SERVICE_NAME: notifications
       PORT: 3016
       PGUSER: notifications_app
       PGPASSWORD: ${NOTIFICATIONS_PASSWORD:?defina NOTIFICATIONS_PASSWORD}
-      NOTIFICATIONS_SEED_DEMO: ${NOTIFICATIONS_SEED_DEMO:-false}
 
   postgres:
     image: ${POSTGRES_IMAGE:?POSTGRES_IMAGE vem do manifesto da release}
@@ -269,7 +235,7 @@ services:
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
-      timeout: 5s
+      timeout: 8s
       retries: 12
       start_period: 20s
 
@@ -280,7 +246,6 @@ services:
     user: '0:0'
     # Mesmo ajuste de permissão do Compose de desenvolvimento; o broker roda como appuser.
     entrypoint:
-      - /__cacert_entrypoint.sh
       - bash
       - -c
       - mkdir -p /tmp/kraft-combined-logs && chown -R appuser:appuser /tmp/kraft-combined-logs && exec su -s /bin/bash appuser -c "exec /etc/kafka/docker/run"
@@ -353,7 +318,7 @@ services:
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 10s
-      timeout: 3s
+      timeout: 8s
       retries: 5
 
 volumes:
@@ -361,7 +326,7 @@ volumes:
   kafka_data:
 
 networks:
-  # Recebe o tráfego do NGINX. Frontend, backend legado e Gateway ficam aqui.
+  # Recebe o tráfego do NGINX. Frontend e Gateway ficam aqui.
   edge:
     driver: bridge
   # Sem saída para a Internet e sem portas publicadas.

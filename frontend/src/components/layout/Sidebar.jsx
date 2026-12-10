@@ -16,6 +16,7 @@ const navigation = [
   { id: 'events', label: 'Explorar eventos', icon: Compass },
   { id: 'tickets', label: 'Meus ingressos', icon: Ticket },
   { id: 'notifications', label: 'Notificações', icon: Bell },
+  { id: 'createEvent', label: 'Cadastrar evento', icon: Compass },
 ];
 
 export default function Sidebar({ sidebar, mobile, customer, onHelp, onClose }) {
@@ -122,7 +123,7 @@ export default function Sidebar({ sidebar, mobile, customer, onHelp, onClose }) 
           to={paths.lab}
         >
           <SlidersHorizontal size={19} />
-          Laboratório
+          Operação
         </NavLink>
 
         <button className="nav-item" onClick={onHelp}>
@@ -138,7 +139,7 @@ export default function Sidebar({ sidebar, mobile, customer, onHelp, onClose }) 
           <div>
             <strong>{customer}</strong>
 
-            <small>Demonstração</small>
+            <small>Pagamento simulado</small>
           </div>
         </div>
       </div>

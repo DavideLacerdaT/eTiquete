@@ -1,3 +1,4 @@
+import { createMockTransport } from './support/transport.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -12,12 +13,11 @@ import {
   matchHttpOperation,
   operationPath,
 } from '../shared/http-contract.js';
-import { createMockNetwork } from '../mocks/network.js';
-import { id, services } from '../mocks/fixtures.js';
+import { createMockNetwork } from './support/doubles/network.js';
+import { id, services } from './support/doubles/fixtures.js';
 import {
   createApiClient,
   createHttpTransport,
-  createMockTransport,
   newContext,
 } from '../frontend/src/services/http-client.js';
 import { createCatalogService } from '../frontend/src/services/catalog.js';
@@ -29,7 +29,7 @@ import { createNotificationsService } from '../frontend/src/services/notificatio
 import { listAll } from '../frontend/src/services/pagination.js';
 
 async function startGateway() {
-  const server = createGateway(readConfig({ DATA_MODE: 'mock' }));
+  const server = createGateway(readConfig(), { dependencies: createMockNetwork({ delay: 1 }) });
 
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -278,7 +278,7 @@ test('Gateway encaminha contexto HTTP ao domínio live sem tratar o token como a
 
   const gateway = createGateway(
     readConfig({
-      DATA_MODE: 'mock',
+      INTERNAL_API_TOKEN: 'internal-test',
       CATALOG_MODE: 'live',
       CATALOG_URL: `http://127.0.0.1:${domain.address().port}`,
     }),
@@ -301,7 +301,8 @@ test('Gateway encaminha contexto HTTP ao domínio live sem tratar o token como a
 
     assert.equal(received.path, '/api/v1/events');
     assert.equal(received.context.correlationId, context.correlationId);
-    assert.equal(received.context.authorization, 'Bearer development-example');
+    assert.equal(received.context.authorization, undefined);
+    assert.equal(received.context.serviceToken, 'internal-test');
   } finally {
     await new Promise((resolve) => gateway.close(resolve));
     await new Promise((resolve) => domain.close(resolve));
@@ -313,7 +314,7 @@ test('registro HTTP cobre todas as fixtures e rejeita caminhos e métodos fora d
 
   for (const service of ['gateway', ...services]) {
     const fixture = JSON.parse(
-      await readFile(new URL(`../mocks/contracts/${service}.json`, import.meta.url), 'utf8'),
+      await readFile(new URL(`../contracts/examples/${service}.json`, import.meta.url), 'utf8'),
     );
 
     for (const example of fixture.examples) {

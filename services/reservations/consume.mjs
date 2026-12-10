@@ -1,6 +1,7 @@
 import { isUuid, notFound, requireValue } from '../../shared/contracts.js';
 import { expire } from './repository.mjs';
 import { applyTransition } from './states.mjs';
+import { provisionInventory } from './inventory.mjs';
 
 const transitions = {
   'reservation.confirm': { action: 'confirm', event: 'reservation.confirmed' },
@@ -11,6 +12,10 @@ const transitions = {
 export function createReservationConsumer(hold) {
   return async function processReservation(client, message, context = {}) {
     const { messageType, payload } = message;
+
+    if (messageType === 'catalog.session.created') {
+      return provisionInventory(client, message);
+    }
 
     requireValue(isUuid(payload.reservationId), 'reservationId deve ser UUID.');
 

@@ -6,7 +6,7 @@ import {
   uuid,
   validateItems,
 } from '../../shared/contracts.js';
-import { created } from '../../mocks/core.js';
+import { created } from '../../shared/responses.js';
 import { enqueue } from '../shared/messages.mjs';
 import { transaction } from '../shared/pg.mjs';
 import { expire, hashAdmissionToken, readReservation } from './repository.mjs';
@@ -96,7 +96,7 @@ async function lockSeats(client, body, context) {
       [seat.sessionId, seat.seatId],
     );
 
-    if (!rows.length || rows[0].status !== 'AVAILABLE' || context.scenario === 'seat-conflict') {
+    if (!rows.length || rows[0].status !== 'AVAILABLE') {
       fail(
         409,
         'SEAT_UNAVAILABLE',
@@ -113,9 +113,7 @@ async function lockSeats(client, body, context) {
 async function insertHold(client, { body, context, ttl, selected, admission }) {
   const reservationId = context.commandReservationId || uuid();
 
-  const expiresInSeconds = ['reservation-expired', 'late-payment'].includes(context.scenario)
-    ? 5
-    : ttl;
+  const expiresInSeconds = ttl;
 
   const inserted = await client.query(
     `INSERT INTO reservations

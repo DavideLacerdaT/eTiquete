@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMockNetwork } from '../mocks/network.js';
-import { id, seats, services, scenarios } from '../mocks/fixtures.js';
+import { createMockNetwork } from './support/doubles/network.js';
+import { id, seats, services, scenarios } from './support/doubles/fixtures.js';
 import { uuid } from '../shared/contracts.js';
 import { readConfig } from '../shared/config.js';
 import { createDependencies } from '../shared/dependencies.js';
 import { createGateway } from '../services/gateway/server.mjs';
 import { createHttpServer } from '../services/http.mjs';
-import { createCatalog } from '../mocks/services/catalog.js';
-import { createOrders } from '../mocks/services/orders.js';
-import { createPayments } from '../mocks/services/payments.js';
+import { createCatalog } from './support/doubles/services/catalog.js';
+import { createOrders } from './support/doubles/services/orders.js';
+import { createPayments } from './support/doubles/services/payments.js';
 import { readFile } from 'node:fs/promises';
 
 const ctx = (overrides) => ({ correlationId: uuid(), idempotencyKey: uuid(), ...overrides });
@@ -121,7 +121,7 @@ test('reserva valida admissão, usuário, duplicatas e limite total entre sessõ
   for (const body of [
     { username: '', items: [item()] },
     { username: 'marina', items: [item(), item()] },
-    { username: 'marina', items: [item(), item(2), item(3, 2)] },
+    { username: 'marina', items: [item(), item(2), item(3), item(4), item(3, 2)] },
   ]) {
     await assert.rejects(
       net.api('POST', '/reservations', body, { ...context, idempotencyKey: uuid() }),
@@ -468,73 +468,6 @@ test('pedido duplicado não duplica cobrança, nem aceita outra compra da mesma 
   assert.equal(net.messages.filter((m) => m.messageType === 'payment.charge').length, 1);
 });
 
-test('modo live propaga headers, não retorna mocks quando HTTP falha', async () => {
-  const config = readConfig({ DATA_MODE: 'live', CATALOG_MODE: 'mock' });
-
-  const mock = createMockNetwork();
-
-  let received;
-
-  const deps = createDependencies({
-    config,
-    mock,
-    fetchImpl: async (...args) => {
-      received = args;
-
-      throw new Error('offline');
-    },
-  });
-
-  assert.equal((await deps.request('catalog', 'GET', '/events')).body.items.length, 4);
-
-  const context = ctx({ admissionToken: 'token' });
-
-  await assert.rejects(
-    deps.request('orders', 'POST', '/orders', {}, context),
-    errorCode('DEPENDENCY_UNAVAILABLE'),
-  );
-
-  assert.equal(received[1].headers['X-Correlation-Id'], context.correlationId);
-
-  assert.equal(received[1].headers['Idempotency-Key'], context.idempotencyKey);
-
-  await assert.rejects(
-    deps.command('payments', 'payment.charge', {}, context),
-    errorCode('DEPENDENCY_UNAVAILABLE'),
-  );
-
-  assert.throws(() => readConfig({ ORDERS_MODE: 'automatic' }));
-});
-
-test('todas as dependências alternam independentemente HTTP e comandos', async () => {
-  for (const name of services) {
-    const config = readConfig({ [`${name.toUpperCase()}_MODE`]: 'live' });
-
-    let called = 0;
-
-    const deps = createDependencies({
-      config,
-      mock: { request: async () => ({ body: 'mock' }), command: async () => 'mock' },
-      fetchImpl: async () => {
-        called++;
-
-        return { ok: true, status: 200, json: async () => ({ source: name }) };
-      },
-      liveCommand: async () => `live:${name}`,
-    });
-
-    assert.equal((await deps.request(name, 'GET', '/resource')).body.source, name);
-
-    assert.equal(called, 1);
-
-    assert.equal(await deps.command(name, 'command', {}), `live:${name}`);
-
-    const another = services.find((s) => s !== name);
-
-    assert.equal((await deps.request(another, 'GET', '/resource')).body, 'mock');
-  }
-});
-
 async function listen(server, t) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
@@ -551,7 +484,7 @@ async function listen(server, t) {
 }
 
 test('Gateway HTTP usa envelope, correlação e JSON inválido resulta em 400', async (t) => {
-  const url = await listen(createGateway(readConfig()), t);
+  const url = await listen(createGateway(readConfig(), { dependencies: createMockNetwork() }), t);
 
   const response = await fetch(`${url}/api/v1/events`);
 
@@ -572,44 +505,6 @@ test('Gateway HTTP usa envelope, correlação e JSON inválido resulta em 400', 
   assert.equal(missing.status, 404);
 });
 
-test('integração híbrida: admissão mock consulta catálogo HTTP real', async (t) => {
-  let calls = 0;
-
-  const catalog = createCatalog();
-
-  const serviceUrl = await listen(
-    createHttpServer(({ method, url, body, context }) => {
-      calls++;
-
-      return catalog.handle(
-        method,
-        url.pathname.slice(8).split('/').filter(Boolean),
-        body,
-        context,
-        url.searchParams,
-      );
-    }),
-    t,
-  );
-
-  const url = await listen(
-    createGateway(readConfig({ CATALOG_MODE: 'live', CATALOG_URL: serviceUrl })),
-    t,
-  );
-
-  const response = await fetch(`${url}/api/v1/admissions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ eventId: id(1, 1), sessionId: id(2, 1) }),
-  });
-
-  assert.equal(response.status, 202);
-
-  assert.equal((await response.json()).status, 'ADMITTED');
-
-  assert.equal(calls, 1);
-});
-
 test('cenários estáticos de catálogo vazio e indisponibilidade são explícitos', async () => {
   const net = createMockNetwork({ scenario: 'empty' });
 
@@ -620,102 +515,6 @@ test('cenários estáticos de catálogo vazio e indisponibilidade são explícit
   await assert.rejects(net.api('GET', '/events'), errorCode('DEPENDENCY_UNAVAILABLE'));
 
   assert.equal(new Set(scenarios.map((s) => s.id)).size, scenarios.length);
-});
-
-test('processo de Pedidos com dependências mock HTTP compartilha a mesma compra via hub', async (t) => {
-  const hubConfig = readConfig({ ORDERS_MODE: 'live' });
-
-  const hubUrl = await listen(createGateway(hubConfig, { allowMockCommands: true }), t);
-
-  const deps = createDependencies({
-    config: readConfig({ MOCK_BASE_URL: hubUrl }),
-    mock: createMockNetwork(),
-  });
-
-  const domain = createOrders({ deps, delay: 1 });
-
-  const orderUrl = await listen(
-    createHttpServer(({ method, url, body, context }) =>
-      domain.handle(
-        method,
-        url.pathname.slice(8).split('/').filter(Boolean),
-        body || {},
-        context,
-        url.searchParams,
-      ),
-    ),
-    t,
-  );
-
-  hubConfig.dependencies.orders.url = orderUrl;
-
-  const gatewayUrl = await listen(
-    createGateway(readConfig({ MOCK_BASE_URL: hubUrl, ORDERS_MODE: 'live', ORDERS_URL: orderUrl })),
-    t,
-  );
-
-  async function request(method, path, body, extra = {}) {
-    const response = await fetch(`${gatewayUrl}/api/v1${path}`, {
-      method,
-      headers: { 'Content-Type': 'application/json', ...extra },
-      ...(body && { body: JSON.stringify(body) }),
-    });
-
-    return { status: response.status, body: await response.json() };
-  }
-
-  const admission = await request('POST', '/admissions', {
-    eventId: id(1, 1),
-    sessionId: id(2, 1),
-  });
-
-  const headers = {
-    'Idempotency-Key': uuid(),
-    'X-Admission-Token': admission.body.token,
-    'X-Correlation-Id': uuid(),
-  };
-
-  const reservation = await request(
-    'POST',
-    '/reservations',
-    { username: 'marina', items: [item()] },
-    headers,
-  );
-
-  assert.equal(reservation.status, 201);
-
-  const accepted = await request(
-    'POST',
-    '/orders',
-    {
-      username: 'marina',
-      reservationId: reservation.body.reservationId,
-      items: [item()],
-      paymentMethod: 'SIMULATED',
-    },
-    { ...headers, 'Idempotency-Key': uuid() },
-  );
-
-  assert.equal(accepted.status, 202);
-
-  await domain.settled();
-
-  const order = await request('GET', `/orders/${accepted.body.orderId}`);
-
-  assert.equal(order.body.status, 'CONFIRMED');
-
-  const payment = await request('GET', `/payments/${order.body.paymentId}`);
-
-  assert.equal(payment.body.status, 'SUCCEEDED');
-
-  const notices = await request('GET', '/notifications');
-
-  assert.ok(notices.body.items.some((n) => n.orderId === order.body.orderId));
-
-  assert.equal(
-    (await fetch(`${gatewayUrl}/_mock/commands`, { method: 'POST', body: '{}' })).status,
-    404,
-  );
 });
 
 test('pagamento HTTP deduplica por chave de negócio e estorno também é idempotente', async () => {
@@ -813,7 +612,7 @@ test('comandos duplicados de reserva e notificação não repetem efeitos', asyn
 test('coleções estáticas cobrem os sete serviços com exemplos HTTP e IDs estáveis', async () => {
   for (const service of ['gateway', ...services]) {
     const fixture = JSON.parse(
-      await readFile(new URL(`../mocks/contracts/${service}.json`, import.meta.url), 'utf8'),
+      await readFile(new URL(`../contracts/examples/${service}.json`, import.meta.url), 'utf8'),
     );
 
     assert.equal(fixture.service, service);
@@ -832,7 +631,7 @@ test('coleções estáticas cobrem os sete serviços com exemplos HTTP e IDs est
 
 test('contrato de hold explicita conflito ao reutilizar chave com outro conteúdo', async () => {
   const fixture = JSON.parse(
-    await readFile(new URL('../mocks/contracts/reservations.json', import.meta.url), 'utf8'),
+    await readFile(new URL('../contracts/examples/reservations.json', import.meta.url), 'utf8'),
   );
 
   const hold = fixture.examples.find(
@@ -852,7 +651,7 @@ test('contrato de hold explicita conflito ao reutilizar chave com outro conteúd
 
 test('fixtures de Reservas registram expiração e motivo da liberação', async () => {
   const fixture = JSON.parse(
-    await readFile(new URL('../mocks/contracts/reservations.json', import.meta.url), 'utf8'),
+    await readFile(new URL('../contracts/examples/reservations.json', import.meta.url), 'utf8'),
   );
 
   const expired = fixture.fixtures.reservations.find((record) => record.status === 'EXPIRED');
@@ -868,7 +667,7 @@ test('fixtures de Reservas registram expiração e motivo da liberação', async
 
 test('eventos financeiros e confirmações referenciam o comando do mesmo pedido nas coleções estáticas', async () => {
   const examples = JSON.parse(
-    await readFile(new URL('../mocks/contracts/messages.json', import.meta.url), 'utf8'),
+    await readFile(new URL('../contracts/examples/messages.json', import.meta.url), 'utf8'),
   );
   const causes = {
     'payment.succeeded': 'payment.charge',

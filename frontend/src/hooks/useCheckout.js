@@ -301,14 +301,14 @@ export function useCheckout({ initialEvent, events, onComplete }) {
 
     if (selected) {
       removeSeat(seat.seatId, sessionId);
-    } else if (cart.length < 2) {
+    } else if (cart.length < 4) {
       const session = event.sessions.find((item) => item.sessionId === sessionId);
       setCart([
         ...cart,
         { ...seat, sessionId, eventTitle: event.title, startsAt: session.startsAt },
       ]);
     } else {
-      setError(new Error('Você pode escolher até 2 ingressos, inclusive de sessões diferentes.'));
+      setError(new Error('Você pode escolher até 4 ingressos, inclusive de sessões diferentes.'));
     }
   }
 

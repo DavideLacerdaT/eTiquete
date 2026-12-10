@@ -1,0 +1,85 @@
+{
+ "grupo": "grupo_07",
+ "cenario": "corrida",
+ "resumo_k6_encontrado": true,
+ "invariantes": [
+  {
+   "invariante": "E4: nenhum assento vendido duas vezes",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E4: só assentos que existem foram vendidos",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E4: vendas dentro da capacidade",
+   "ok": true,
+   "valor": "50/50",
+   "detalhe": ""
+  },
+  {
+   "invariante": "E4: nenhuma cobrança duplicada",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E4: toda cobrança aprovada tem ingresso",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E4: todo ingresso vendido foi pago",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E4: valor cobrado igual à soma dos preços",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E4: uma reserva por chave de idempotência",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "nenhuma venda confirmada ao cliente se perdeu",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "corrida: no máximo 50 assentos vendidos no E4",
+   "ok": true,
+   "valor": 50,
+   "detalhe": ""
+  }
+ ],
+ "violacoes": 0,
+ "desempenho": {
+  "duracao_s": 74.9,
+  "requisicoes_por_s": 138.7,
+  "reservar_p95_ms": 1324.8,
+  "pagar_p95_ms": 1887.4,
+  "listar_p95_ms": 0,
+  "fluxo_p95_ms": 8231.9,
+  "taxa_erro": 0,
+  "erros": 0,
+  "rejeicoes_controladas": 0,
+  "reservas_ok": 43,
+  "conflitos": 4957,
+  "pagamentos_aprovados": 43,
+  "pagamentos_recusados": 0,
+  "assentos_vendidos": 50,
+  "vendas_confirmadas_cliente": 43
+ }
+}

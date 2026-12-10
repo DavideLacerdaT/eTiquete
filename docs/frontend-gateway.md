@@ -24,7 +24,7 @@ frontend/src/
     useCheckout.js               Admissão → reserva → pedido → acompanhamento
     useOrderTracking.js          Consulta de pedido, timeline e pagamento com falhas independentes
   services/
-    http-client.js               Transporte HTTP/mock e validação mínima de respostas
+    http-client.js               Transporte HTTP e validação mínima de respostas
     catalog.js                   Eventos, sessões e mapa público de assentos
     admissions.js                Entrada e acompanhamento da fila
     reservations.js              Reserva temporária e consulta
@@ -51,10 +51,11 @@ Menu e busca permanecem fora da área `.content-scroll`, que contém tela e roda
 | `/eventos?search=…&category=…` | Catálogo filtrado | `GET /events` com filtros e paginação; `GET /events/{eventId}/sessions` |
 | `/eventos/:eventId` | Detalhe, local e sessões | `GET /events/{eventId}` e `GET /events/{eventId}/sessions` |
 | `/eventos/:eventId/checkout` | Seleção, fila, reserva e compra | Catálogo e sequência de compra descrita abaixo |
-| `/ingressos?status=confirmed` | Histórico do usuário de demonstração; filtro opcional de situação | `GET /orders?username=…`; catálogo complementar |
+| `/ingressos?status=confirmed` | Histórico por nome de usuário; filtro opcional de situação | `GET /orders?username=…`; catálogo complementar |
 | `/pedidos/:orderId` | Pedido, histórico, pagamento e cancelamento | `GET /orders/{orderId}`, `GET /orders/{orderId}/timeline`, `GET /payments/{paymentId}`, `POST /orders/{orderId}/cancel`; catálogo complementar |
 | `/notificacoes` | Confirmações e acesso ao pedido | `GET /notifications?username=…` |
-| `/laboratorio` | Modos, cenários e diagnóstico | Clientes dos domínios e `GET /_dev/services` |
+| `/organizador/eventos/novo` | Cadastro e acompanhamento de publicação | `POST /events`, `GET /event-registrations/{eventId}` com credencial de organizador |
+| `/laboratorio` | Identificação acadêmica e diagnóstico autenticado | Clientes dos domínios e `GET /_dev/services` |
 | Demais caminhos ou UUID inválido | Página não encontrada | Nenhuma consulta ao recurso inválido |
 
 Os caminhos HTTP da tabela recebem o prefixo `/api/v1`; as URLs do navegador não recebem esse prefixo. Filtros do catálogo ficam na URL e sobrevivem ao histórico de navegação. Os links antigos `/#events`, `/#tickets`, `/#notifications` e `/#lab` redirecionam para as novas rotas.
@@ -67,13 +68,13 @@ O Nginx de `frontend/nginx.conf` serve `index.html` para URLs da SPA. Arquivos a
 
 ## Registro HTTP compartilhado
 
-`shared/http-contract.js` declara as 24 operações por nome, método, caminho, serviço proprietário, status de sucesso, filtros e requisitos de contexto. O Gateway usa esse registro para encaminhar apenas combinações de método e caminho conhecidas. Caminhos ou métodos não registrados retornam `404 RESOURCE_NOT_FOUND`, mantendo a convenção existente.
+`shared/http-contract.js` declara as operações por nome, método, caminho, serviço proprietário, status de sucesso, filtros e requisitos de contexto. O Gateway usa esse registro para encaminhar apenas combinações de método e caminho conhecidas. Caminhos ou métodos não registrados retornam `404 RESOURCE_NOT_FOUND`, mantendo a convenção existente.
 
 `operationPath` monta e codifica os parâmetros e filtros. O cliente React não concatena strings de endpoints nas telas. `GET /sessions/{sessionId}/seats` pertence ao inventário de **Reservas**, embora seja apresentado junto ao Catálogo na interface.
 
-`pnpm fixtures` exporta esse mesmo registro para `mocks/contracts/gateway.json`. Os exemplos de cada serviço cobrem todas as operações registradas, e o teste verifica métodos e status. Para adicionar uma operação:
+`pnpm fixtures` exporta esse mesmo registro para `contracts/examples/gateway.json`. Os exemplos de cada serviço cobrem todas as operações registradas, e o teste verifica métodos e status. Para adicionar uma operação:
 
-1. Alinhe o contrato do domínio e implemente os adaptadores mock/live compatíveis.
+1. Alinhe o contrato do domínio e implemente o domínio persistente e os testes de contrato.
 2. Registre a operação em `shared/http-contract.js` e exponha o método no cliente de domínio, quando necessário ao frontend.
 3. Acrescente exemplos em `scripts/export-fixtures.mjs` e execute `pnpm fixtures`.
 4. Acrescente testes de comportamento e atualize a tabela de telas quando houver um novo fluxo.
@@ -121,7 +122,7 @@ O cliente não faz retries automáticos de escritas. Erros contratuais preservam
 ## Sequência da compra
 
 1. Consulte evento e sessões; carregue o mapa com `GET /sessions/{sessionId}/seats`.
-2. Selecione até dois lugares, inclusive entre sessões. Preços de exibição usam centavos.
+2. Selecione até quatro lugares, inclusive entre sessões. Preços de exibição usam centavos.
 3. Envie `POST /admissions` com `{ eventId, sessionId }`. A resposta é `202`, com `WAITING` ou `ADMITTED`. Reutilize a chave após falha de rede; gere outra quando a admissão expirar.
 4. Enquanto `WAITING`, consulte `GET /admissions/{admissionTokenId}`. Só continue após `ADMITTED`.
 5. Envie `POST /reservations` com `{ username, items, expiresInSeconds: 600 }`, idempotência e token. Espere `201` e `HELD`.
@@ -147,24 +148,17 @@ Os testes em `tests/checkout.test.mjs` exercitam os clientes contratuais com a r
 
 - `GET /orders` e `GET /reservations` são extensões de listagem já adotadas nesta base. Usam `{ items, pagination }` e filtros `page`, `limit`, `username`. `username` é um filtro de demonstração, sem autorização.
 - `GET /notifications` também admite `username` nesta base.
-- `GET /_dev/services` é diagnóstico de desenvolvimento: `{ service, dependencies: { [service]: { mode } }, scenario }`. Não representa um endpoint de negócio.
+- `GET /_dev/services` é diagnóstico de desenvolvimento: `{ service, dependencies: { [service]: "ready" | "unavailable" } }`. Não representa um endpoint de negócio.
 - A apresentação dos eventos usa `title`, `description`, `category`, `priceFromCents` e o local em `venue`. `subtitle`, `artwork` e demais metadados visuais são aditivos. As sessões são consultadas pelo endpoint dedicado; o frontend não depende de estarem embutidas no evento.
-- Sessões usam `sessionId`, `eventId`, `startsAt` em UTC. Assentos usam `seatId`, `row`, `number`, `section`, `status` e `priceCents`. Pedidos usam `items`, `username`, `amountCents`, estados e referências de reserva/pagamento. Os JSONs em `mocks/contracts/` mostram os DTOs completos do protótipo.
+- Sessões usam `sessionId`, `eventId`, `startsAt` em UTC. Assentos usam `seatId`, `row`, `number`, `section`, `status` e `priceCents`. Pedidos usam `items`, `username`, `amountCents`, estados e referências de reserva/pagamento. Os JSONs em `contracts/examples/` mostram os DTOs completos do protótipo.
 - Painel e histórico percorrem todas as páginas com limite 100. Para grandes volumes, a próxima evolução é paginação visível na interface; não introduzir truncamento silencioso.
 
-## Mock, Gateway e verificações
+## Execução integrada e cadastro
 
-No Vite de desenvolvimento, o padrão é mock no navegador. No build, o padrão é Gateway. `VITE_DATA_MODE` e a preferência explícita do Laboratório podem alterar esse padrão. Apenas o mock do navegador é escolhido na interface; os modos dos serviços são definidos no processo do Gateway por `DATA_MODE` e `<SERVICE>_MODE`, mantendo as regras do hub compartilhado.
+O navegador usa sempre o Gateway, em desenvolvimento e no build. Não há seletor de modo ou cenários na aplicação. Laboratório tornou-se a tela de Operação; o diagnóstico requer a credencial de organizador. A credencial permanece apenas na memória da tela e não é gravada em localStorage.
 
-`pnpm test` cobre o fluxo dos seis clientes em mock e HTTP, propagação de cabeçalhos, repetição idempotente, respostas inválidas, registro de rotas e exemplos estáticos. Os testes React com DOM simulado exercitam links, busca, voltar, erro/recuperação, estado vazio, foco inicial, checkout e pedido por URL. Não substituem inspeção visual em navegador nem teste com Kafka real.
+`/organizador/eventos/novo` cadastra local, evento e até dez sessões, com até mil lugares por sessão. Datas digitadas representam America/Bahia e são convertidas para ISO UTC. Preços BRL viram centavos inteiros. O formulário bloqueia duplo envio e preserva corpo/chave após resposta incerta. O acompanhamento consulta a preparação dos lugares até PUBLISHED ou FAILED e permite recuperar uma consulta com erro.
 
-```sh
-pnpm fixtures
-pnpm format:check
-pnpm test
-pnpm build
-docker compose config --quiet
-docker compose --profile microservices -f docker-compose.yml -f docker-compose.integration.yml config --quiet
-```
+O Gateway exige Bearer de organizador para cadastro e acompanhamento. Confirmação/liberação de reservas, criação/estorno de pagamento e validação de admissão não são acessíveis pelo frontend. Pedidos coordena essas operações. Todos os pagamentos continuam simulados.
 
-Ainda são necessários autenticação/autorização, proteção dos endpoints internos, rate limiting, persistência transacional, Inbox/Outbox e recuperação entre processos. O contrato inicial e os testes não tornam os simuladores em memória implementações de produção.
+`tests/support/` fornece dublês apenas para testes de UI. A stack descartável executa o mesmo caminho contra PostgreSQL, Kafka e HTTP reais; veja `desenvolvimento.md`. Ainda não há autenticação/autorização por comprador. O contexto de escrita do checkout e do cadastro é preservado durante a montagem, não após recarga da página.

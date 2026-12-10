@@ -76,7 +76,7 @@ if [[ ! -e "$env_file" ]]; then
   temp=$(mktemp)
 
   while IFS= read -r line; do
-    if [[ $line =~ ^[A-Z_]+_PASSWORD=$ ]]; then
+    if [[ $line =~ ^[A-Z_]+_(PASSWORD|TOKEN)=$ ]]; then
       line="${line}$(openssl rand -hex 32)"
     fi
 

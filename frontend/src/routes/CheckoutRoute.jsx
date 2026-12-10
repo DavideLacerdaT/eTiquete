@@ -30,7 +30,7 @@ export default function CheckoutRoute() {
     <>
       <div className="page-intro">
         <h1>Escolha seus ingressos</h1>
-        <p>Reserve até dois lugares antes de confirmar o pedido.</p>
+        <p>Reserve até quatro lugares antes de confirmar o pedido.</p>
       </div>
 
       <Link className="text-button" to={paths.event(eventId)}>

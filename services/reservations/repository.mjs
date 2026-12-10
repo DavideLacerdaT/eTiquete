@@ -85,17 +85,3 @@ export async function expire(client, publishEvents = false) {
     }
   }
 }
-
-export async function seedDemo(client) {
-  const { seats } = await import('../../mocks/fixtures/reservations.js');
-
-  await client.query(
-    `INSERT INTO seats (session_id, seat_id, section, seat_row, seat_number, price_cents, status)
-     SELECT "sessionId", "seatId", section, "row", number, "priceCents", status
-     FROM jsonb_to_recordset($1::jsonb) AS s(
-       "sessionId" uuid, "seatId" uuid, section text, "row" text,
-       number text, "priceCents" integer, status text
-     ) ON CONFLICT (session_id, seat_id) DO NOTHING`,
-    [JSON.stringify(seats)],
-  );
-}

@@ -32,7 +32,7 @@ Estão no repositório e sobem no Compose ou no workflow.
 |---|---|
 | Node.js + React | Desenvolvimento dos microsserviços e da interface web. |
 | PostgreSQL | Banco de dados relacional, com persistência exclusiva por serviço. |
-| Redis | Cache do Catálogo em modo live. O uso na fila de espera continua planejado. |
+| Redis | Cache do Catálogo. O uso na fila de espera continua planejado. |
 | Kafka | Barramento de mensagens para comunicação assíncrona entre os serviços da SAGA. |
 | Docker Compose | Execução e integração dos serviços e suas dependências em contêineres. |
 | GitHub Actions | Automação de verificações, testes e builds. |
@@ -49,57 +49,32 @@ Não há serviço, teste ou dashboard correspondente no repositório. O Compose 
 
 ## Execução local
 
-### Frontend e mocks independentes
+### Serviços integrados
 
-Com Node 22.13+ e pnpm 11.25:
-
-```bash
-npm install -g pnpm@11.25.0
-pnpm install --frozen-lockfile
-pnpm dev
+```sh
+cp .env.example .env
+docker compose up -d --build --wait --wait-timeout 300
 ```
 
-Abra **http://localhost:5173**. O frontend React inclui painel, catálogo, agenda, seleção de até dois assentos entre sessões, fila, reserva com contador, pagamento simulado, acompanhamento, cancelamento e notificações. O **Laboratório** alterna entre mocks no navegador e `/api/v1` no Gateway e permite exercitar cenários de sucesso e falha.
+Abra **http://localhost:8080**. O catálogo começa vazio. Acesse **Cadastrar evento** com a credencial `ADMIN_API_TOKEN` do ambiente para criar o evento, suas sessões e seus lugares. A publicação ocorre depois da confirmação de inventário por Kafka.
 
-Cada microsserviço pode executar sozinho (`pnpm dev:service orders`, por exemplo). Os adaptadores aceitam `mock`/`live` por dependência, sem fallback silencioso. Para uma compra entre vários processos, use o hub compartilhado (`pnpm dev:mocks`).
+O navegador usa somente `/api/v1` no Gateway. Todos os domínios usam PostgreSQL e comunicação HTTP/Kafka, com Inbox/Outbox, retry/DLQ e idempotência. O pagamento permanece **simulado**, sem cobrança externa. As notificações são entregues na caixa de entrada da aplicação.
 
-- [Guia completo de execução, modos e contratos complementares](docs/desenvolvimento.md)
-- [Estrutura React, rotas e contrato inicial com o Gateway](docs/frontend-gateway.md)
-- [Padrões de interface baseados na referência visual](docs/padroes-interface.md)
-- [Regra arquitetural dos adaptadores](docs/adr/0003-mocks-e-adaptadores.md)
-- [Exemplos estáticos por microsserviço](mocks/contracts/)
-- [Regras obrigatórias de contribuição](AGENTS.md)
+Só o Nginx publica porta, em localhost por padrão. PostgreSQL, Kafka, Redis e os seis domínios ficam na rede privada; cada domínio tem role e banco próprios. O backend legado, hub, seeds e modos mock foram removidos da execução.
 
-`pnpm format` padroniza a apresentação do código e `pnpm format:check` confere a formatação. `pnpm test` verifica os contratos e fluxos; `pnpm build` gera `frontend/dist`. Os seis domínios, incluindo Admissão, usam PostgreSQL no modo `live`. Pagamentos e Notificações processam mensagens com Inbox e Outbox transacionais. Autenticação e recuperação integral da SAGA continuam pendentes.
+Para editar React com recarga automática: Node 22.13+, pnpm 11.25, `pnpm install --frozen-lockfile` e `pnpm dev`, mantendo a stack Docker em execução.
 
-### Contêineres
+- [Desenvolvimento e testes com a stack completa](docs/desenvolvimento.md)
+- [Contratos e cadastro de eventos](docs/contratos-etiquete.md)
+- [Estrutura React e Gateway](docs/frontend-gateway.md)
+- [Padrões de interface](docs/padroes-interface.md)
+- [Decisão de integração real](docs/adr/0004-integracao-real.md)
+- [Exemplos HTTP e Kafka](contracts/examples/)
+- [Deploy, backups e rollback](docs/DEPLOY_AWS.md)
 
-Para iniciar os contêineres e suas dependências:
+Execute `pnpm fixtures`, `pnpm format`, `pnpm format:check`, `pnpm test` e `pnpm build`. O Compose de integração configura os testes com infraestrutura real; sem essas variáveis eles aparecem explicitamente como ignorados. Os dublês em `tests/support/` existem exclusivamente para testes e não entram nas imagens.
 
-```bash
-docker compose up -d
-```
-
-Para interromper e remover os contêineres, preservando os volumes:
-
-```bash
-docker compose down
-```
-
-O Compose sobe hoje:
-
-| Serviço | Endereço |
-|---|---|
-| Frontend | http://localhost:8080/ |
-| Backend | http://localhost:8080/api/ |
-| API v1 / Gateway | http://localhost:8080/api/v1/events |
-| Saúde do Nginx | http://localhost:8080/health |
-| PostgreSQL | localhost:5432 |
-| Kafka | localhost:9092 na máquina; kafka:9092 entre contêineres |
-
-`frontend`, `backend`, `gateway` e `mock-hub` são imagens construídas no repositório. O backend anterior conserva suas rotas em `/api/`. O Kafka é o broker oficial da arquitetura e já sobe com o Compose. O perfil `microservices` adiciona os seis serviços independentes; `docker-compose.integration.yml` conecta esses processos por HTTP/Kafka. Veja os comandos e limites no guia de desenvolvimento.
-
-As configurações de execução e credenciais de desenvolvimento devem ser consultadas no arquivo `.env.example`.
+Para parar preservando dados: `docker compose down`. Não remova volumes que queira manter. Antes de exposição pública, implementar login/autorização por comprador e HTTPS; o nome de usuário atual é apenas uma identificação acadêmica. A stack de nó único não oferece alta disponibilidade.
 
 ## Diagramas C4
 
@@ -115,7 +90,7 @@ Fonte: [`docs/c4/nivel-1.mmd`](docs/c4/nivel-1.mmd)
 
 ### Nível 2 — Vista principal da compra e coordenação distribuída
 
-O desenho inclui os contêineres da compra: Aplicação Web, API Gateway, Admissão, Catálogo de Eventos, Reserva de Assentos, Pedidos / SAGA, Pagamento simulado e Notificações, cada um com o próprio PostgreSQL. O barramento Kafka leva reserva, orquestração da SAGA, cobrança e confirmação. O Redis atende ao cache do Catálogo no perfil `microservices`; seu uso na fila de espera está planejado.
+O desenho inclui os contêineres da compra: Aplicação Web, API Gateway, Admissão, Catálogo de Eventos, Reserva de Assentos, Pedidos / SAGA, Pagamento simulado e Notificações, cada um com o próprio PostgreSQL. O barramento Kafka leva reserva, orquestração da SAGA, cobrança e confirmação. O Redis atende ao cache do Catálogo ; seu uso na fila de espera está planejado.
 
 ![C4 nível 2: compra e coordenação distribuída](docs/c4/nivel-2-compra.png)
 

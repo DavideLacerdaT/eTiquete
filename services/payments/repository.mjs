@@ -104,26 +104,3 @@ export async function idempotent(client, operation, key, body, action) {
 
   return result;
 }
-
-export async function seedDemo(client) {
-  const { payments } = await import('../../mocks/fixtures/payments.js');
-
-  for (const p of payments) {
-    await client.query(
-      `INSERT INTO payments (payment_id, order_id, reservation_id, amount_cents, currency, method, status, paid_at, failed_at, failure_code)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
-      [
-        p.paymentId,
-        p.orderId,
-        p.reservationId,
-        p.amountCents,
-        p.currency,
-        p.method,
-        p.status,
-        p.paidAt,
-        p.failedAt,
-        p.failureCode,
-      ],
-    );
-  }
-}

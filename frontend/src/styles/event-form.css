@@ -1,0 +1,51 @@
+.event-form {
+  display: grid;
+  gap: 1.25rem;
+  padding: 1.5rem;
+  margin-block: 1.5rem;
+  max-width: 900px;
+}
+.event-form fieldset {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 1.25rem;
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.event-form legend {
+  font-weight: 700;
+  padding-inline: 0.5rem;
+}
+.event-form label {
+  display: grid;
+  gap: 0.5rem;
+  font-weight: 600;
+  min-width: 0;
+}
+.event-form input,
+.event-form textarea,
+.event-form select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffdf8;
+  color: inherit;
+  font: inherit;
+}
+.event-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 1rem;
+}
+.event-form button {
+  justify-self: start;
+}
+.event-form fieldset:disabled {
+  opacity: 0.75;
+}
+.event-form [role='status'] {
+  overflow-wrap: anywhere;
+}

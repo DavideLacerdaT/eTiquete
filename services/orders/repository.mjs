@@ -1,5 +1,5 @@
 import { fail, notFound } from '../../shared/contracts.js';
-import { accepted } from '../../mocks/core.js';
+import { accepted } from '../../shared/responses.js';
 import { iso } from '../shared/pg.mjs';
 import { labels, steps } from './states.mjs';
 
@@ -142,52 +142,4 @@ export async function readTimeline(client, orderId) {
     label: row.label,
     occurredAt: iso(row.occurredAt),
   }));
-}
-
-export async function seedDemo(client) {
-  const { orders } = await import('../../mocks/fixtures/orders.js');
-
-  for (const order of orders) {
-    const inserted = await client.query(
-      `INSERT INTO orders (
-         order_id, saga_id, reservation_id, payment_id, username, items, amount_cents,
-         status, saga_status, current_step, failure_code, created_at, confirmed_at
-       ) VALUES (
-         $1, $1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12
-       )
-       ON CONFLICT (order_id) DO NOTHING
-       RETURNING order_id`,
-      [
-        order.orderId,
-        order.reservationId,
-        order.paymentId,
-        order.username,
-        JSON.stringify(order.items),
-        order.amountCents,
-        order.status,
-        order.sagaStatus,
-        steps[order.status],
-        order.failureCode || null,
-        order.createdAt,
-        order.confirmedAt || null,
-      ],
-    );
-
-    if (!inserted.rows.length) {
-      continue;
-    }
-
-    await client.query(
-      `INSERT INTO order_timeline (order_id, position, status, label, occurred_at)
-       VALUES ($1, 1, 'PENDING', $2, $3), ($1, 2, $4, $5, $6)`,
-      [
-        order.orderId,
-        labels.PENDING,
-        order.createdAt,
-        order.status,
-        labels[order.status],
-        order.confirmedAt || order.createdAt,
-      ],
-    );
-  }
 }

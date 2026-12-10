@@ -1,16 +1,12 @@
 import { isUuid, notFound, paginate } from '../../shared/contracts.js';
-import { ok, taskRunner } from '../../mocks/core.js';
+import { ok } from '../../shared/responses.js';
 import { openDatabase, transaction } from '../shared/pg.mjs';
 import { createCommands } from './commands.mjs';
-import { listOrders, readOrder, readTimeline, seedDemo } from './repository.mjs';
+import { listOrders, readOrder, readTimeline } from './repository.mjs';
 import { createSaga } from './saga.mjs';
 
 // Fachada do serviço de Pedidos: abre o banco, monta os módulos e roteia as requisições.
 export async function openPostgresOrders(env, timeoutMs, deps) {
-  const publishOrderEvents = env.MESSAGING_MODE === 'kafka';
-
-  const paymentsByEvent = publishOrderEvents && (env.PAYMENTS_MODE || env.DATA_MODE) === 'live';
-
   const pool = await openDatabase({
     label: 'Orders',
     connectionString: env.ORDERS_DATABASE_URL,
@@ -18,22 +14,15 @@ export async function openPostgresOrders(env, timeoutMs, deps) {
     timeoutMs,
     lockId: 3014,
     schemaUrl: new URL('./schema.sql', import.meta.url),
-    messaging: publishOrderEvents,
-    seed: env.ORDERS_SEED_DEMO === 'true' ? seedDemo : null,
+    messaging: true,
   });
 
-  const tasks = taskRunner();
-
-  const saga = createSaga({
+  const consume = createSaga({ pool });
+  const { createOrder, cancelOrder } = createCommands({
     pool,
     deps,
-    publishOrderEvents,
-    notifyByEvent: publishOrderEvents && (env.NOTIFICATIONS_MODE || env.DATA_MODE) === 'live',
+    allowPaymentSimulation: env.SIMULATED_PAYMENT_OVERRIDES === 'true',
   });
-
-  const { createOrder, cancelOrder } = createCommands({ pool, deps, saga, tasks, paymentsByEvent });
-
-  await saga.recover();
 
   const handler = {
     async handle(method, parts, body, context, query = new URLSearchParams()) {
@@ -83,16 +72,15 @@ export async function openPostgresOrders(env, timeoutMs, deps) {
   return {
     handler,
     pool,
-    publishOrderEvents,
+    consume,
     processingFailed: (event, failure) =>
       pool.query(
         `UPDATE orders SET saga_status = 'MANUAL_INTERVENTION', current_step = 'manual_intervention',
         last_error = $2, updated_at = now() WHERE order_id = $1 AND status IN ('PAYMENT_PENDING','PAID','REFUND_PENDING')`,
         [event.aggregateId, failure.code],
       ),
-    handlePaymentResult: paymentsByEvent ? saga.handlePaymentResult : undefined,
+
     close: () => pool.end(),
     check: () => pool.query('SELECT 1'),
-    settled: () => tasks.settled(),
   };
 }

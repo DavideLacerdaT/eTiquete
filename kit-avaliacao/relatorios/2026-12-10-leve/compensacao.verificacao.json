@@ -1,0 +1,103 @@
+{
+ "grupo": "grupo_07",
+ "cenario": "compensacao",
+ "resumo_k6_encontrado": true,
+ "invariantes": [
+  {
+   "invariante": "E5: nenhum assento vendido duas vezes",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: só assentos que existem foram vendidos",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: vendas dentro da capacidade",
+   "ok": true,
+   "valor": "0/1200",
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: nenhuma cobrança duplicada",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: toda cobrança aprovada tem ingresso",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: todo ingresso vendido foi pago",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: valor cobrado igual à soma dos preços",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "E5: uma reserva por chave de idempotência",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "nenhuma venda confirmada ao cliente se perdeu",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "compensacao: nenhum assento vendido",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "compensacao: nenhuma reserva ficou aberta",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "compensacao: assentos voltaram a ficar disponíveis",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  },
+  {
+   "invariante": "compensação: nenhuma cobrança aprovada",
+   "ok": true,
+   "valor": 0,
+   "detalhe": ""
+  }
+ ],
+ "violacoes": 0,
+ "desempenho": {
+  "duracao_s": 37.9,
+  "requisicoes_por_s": 52.9,
+  "reservar_p95_ms": 96.9,
+  "pagar_p95_ms": 133.1,
+  "listar_p95_ms": 10.4,
+  "fluxo_p95_ms": 0,
+  "taxa_erro": 0,
+  "erros": 0,
+  "rejeicoes_controladas": 0,
+  "reservas_ok": 400,
+  "conflitos": 0,
+  "pagamentos_aprovados": 0,
+  "pagamentos_recusados": 400,
+  "assentos_vendidos": 0,
+  "vendas_confirmadas_cliente": 0
+ }
+}

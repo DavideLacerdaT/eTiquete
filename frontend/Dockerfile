@@ -5,7 +5,6 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend ./frontend
 COPY shared ./shared
-COPY mocks ./mocks
 RUN pnpm build
 
 FROM nginx:1.27-alpine

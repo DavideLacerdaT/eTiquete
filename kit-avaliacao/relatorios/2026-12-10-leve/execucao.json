@@ -1,0 +1,21 @@
+{
+  "runId": "2026-12-10T13-53-57-740Z-leve",
+  "profile": "leve",
+  "scenarios": [
+    "corrida",
+    "idempotencia",
+    "expiracao",
+    "compensacao"
+  ],
+  "upstream": "07ef200c101a72704803e37da8247a0d7e0d4152",
+  "startedAt": "2026-12-10T13:53:57.743Z",
+  "settings": {
+    "gateway": "nginx:80",
+    "partitions": 12,
+    "admissionCapacity": 50000,
+    "ratePerIp": 3000,
+    "ttlSeconds": 20,
+    "paymentDelayMs": 3000,
+    "maxTickets": 4
+  }
+}

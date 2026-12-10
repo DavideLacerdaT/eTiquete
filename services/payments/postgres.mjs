@@ -1,10 +1,10 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { envelope, fail, isUuid, notFound, requireValue } from '../../shared/contracts.js';
-import { accepted, ok } from '../../mocks/core.js';
+import { accepted, ok } from '../../shared/responses.js';
 import { openDatabase, transaction } from '../shared/pg.mjs';
 import { createProcessor, enqueue } from '../shared/messages.mjs';
 import { processPayment } from './commands.mjs';
-import { idempotent, readPayment, reserveCharge, reserveRefund, seedDemo } from './repository.mjs';
+import { createSimulatedPayment } from './simulated.mjs';
+import { idempotent, readPayment, reserveCharge, reserveRefund } from './repository.mjs';
 
 export async function openPostgresPayments(env, timeoutMs) {
   const pool = await openDatabase({
@@ -15,18 +15,12 @@ export async function openPostgresPayments(env, timeoutMs) {
     timeoutMs,
     schemaUrl: new URL('./schema.sql', import.meta.url),
     messaging: true,
-    seed: env.PAYMENTS_SEED_DEMO === 'true' ? seedDemo : null,
   });
 
-  const processMessage = createProcessor(pool, 'payments', processPayment);
-
-  async function consume(message, context) {
-    if (context.scenario === 'late-payment' && message.messageType === 'payment.charge') {
-      await sleep(5500);
-    }
-
-    return processMessage(message, context);
-  }
+  const simulator = createSimulatedPayment(env);
+  const consume = createProcessor(pool, 'payments', (client, message, context) =>
+    processPayment(client, message, { ...context, simulator }),
+  );
 
   async function handle(method, parts, body, context) {
     if (parts[0] !== 'payments' || (parts.length > 1 && !isUuid(parts[1]))) {
@@ -48,10 +42,6 @@ export async function openPostgresPayments(env, timeoutMs) {
       typeof context.idempotencyKey === 'string' && context.idempotencyKey.length > 0,
       'Idempotency-Key é obrigatório.',
     );
-
-    if (env.MESSAGING_MODE !== 'kafka') {
-      fail(503, 'DEPENDENCY_UNAVAILABLE', 'Configure Kafka para processar o pagamento.');
-    }
 
     const operation = charge ? 'charge' : 'refund:' + parts[1];
 

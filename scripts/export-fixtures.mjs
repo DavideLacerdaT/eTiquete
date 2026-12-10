@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { format } from 'prettier';
-import { API_BASE_PATH, httpOperations } from '../shared/http-contract.js';
+import { API_BASE_PATH, httpOperations, matchHttpOperation } from '../shared/http-contract.js';
 import {
   events,
   sessions,
@@ -13,9 +13,9 @@ import {
   scenarios,
   id,
   sampleItems,
-} from '../mocks/fixtures.js';
+} from '../tests/support/doubles/fixtures.js';
 
-const directory = new URL('../mocks/contracts/', import.meta.url);
+const directory = new URL('../contracts/examples/', import.meta.url);
 
 await mkdir(directory, { recursive: true });
 
@@ -47,7 +47,20 @@ const list = (items) => ({
 });
 
 const example = (method, path, status, response, request = null, errors = []) => ({
-  request: { method, path: `/api/v1${path}`, headers, body: request },
+  request: {
+    method,
+    path: `/api/v1${path}`,
+    headers: {
+      ...headers,
+      ...(matchHttpOperation(method, path)?.[1].admin && {
+        Authorization: 'Bearer example-organizer-token',
+      }),
+      ...(matchHttpOperation(method, path)?.[1].internal && {
+        'X-Service-Token': 'example-service-token',
+      }),
+    },
+    body: request,
+  },
   response: {
     status,
     headers: {
@@ -113,7 +126,7 @@ const files = {
         service: 'gateway',
         dependencies: Object.fromEntries(
           ['catalog', 'admissions', 'reservations', 'orders', 'payments', 'notifications'].map(
-            (s) => [s, { mode: 'mock' }],
+            (s) => [s, 'ready'],
           ),
         ),
       }),
@@ -124,6 +137,34 @@ const files = {
     responsibility: 'Eventos, sessões e locais.',
     fixtures: { events: eventViews, sessions, venues },
     examples: [
+      example(
+        'POST',
+        '/events',
+        202,
+        {
+          eventId: id(1, 1),
+          status: 'PROVISIONING',
+          sessions: [{ sessionId: id(2, 1), ready: false }],
+        },
+        {
+          title: 'Encontro de música',
+          description: 'Apresentação musical.',
+          category: 'Música',
+          venue: { name: 'Teatro', city: 'Salvador', address: 'Praça central, 1' },
+          sessions: [
+            {
+              startsAt: '2099-01-01T22:00:00Z',
+              priceCents: 5000,
+              sections: [{ name: 'Plateia', rows: 5, seatsPerRow: 10 }],
+            },
+          ],
+        },
+      ),
+      example('GET', `/event-registrations/${id(1, 1)}`, 200, {
+        eventId: id(1, 1),
+        status: 'PUBLISHED',
+        sessions: [{ sessionId: id(2, 1), ready: true }],
+      }),
       example('GET', '/events', 200, list(eventViews)),
       example('GET', `/events/${id(1, 1)}`, 200, eventViews[0], null, [missing]),
       example('GET', `/events/${id(1, 1)}/sessions`, 200, { items: sessions.slice(0, 2) }),
@@ -479,7 +520,36 @@ const eventExamples = [
   },
 }));
 
-await writeJson('messages.json', { commands, events: eventExamples });
+const registrationExamples = [
+  [
+    'catalog.session.created',
+    'catalog',
+    {
+      eventId: id(1, 1),
+      sessionId: id(2, 1),
+      seats: [{ seatId: id(4, 1), section: 'Plateia', row: '01', number: '01', priceCents: 12000 }],
+    },
+  ],
+  ['inventory.ready', 'reservations', { eventId: id(1, 1), sessionId: id(2, 1), seatCount: 1 }],
+  ['catalog.event.published', 'catalog', { eventId: id(1, 1) }],
+].map(([messageType, service, payload], index) => ({
+  topic: `etiquete.${service}.events`,
+  key: id(1, 1),
+  value: {
+    messageId: id(14, index + 1),
+    messageType,
+    messageVersion: 1,
+    occurredAt: '2026-12-09T15:00:00Z',
+    producer: `${service}-service`,
+    correlationId: id(9, 1),
+    causationId: index ? id(14, index) : null,
+    aggregateType: messageType.startsWith('catalog.') ? 'Catalog' : 'Inventory',
+    aggregateId: id(1, 1),
+    payload,
+  },
+}));
+
+await writeJson('messages.json', { commands, events: [...eventExamples, ...registrationExamples] });
 
 await writeJson('scenarios.json', scenarios);
 

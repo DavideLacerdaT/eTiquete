@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { id } from '../mocks/fixtures.js';
-import { createMockNetwork } from '../mocks/network.js';
+import { id } from './support/doubles/fixtures.js';
+import { createMockNetwork } from './support/doubles/network.js';
 import { uuid } from '../shared/contracts.js';
 
 const entry = { eventId: id(1, 1), sessionId: id(2, 1) };

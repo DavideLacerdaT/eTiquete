@@ -1,5 +1,5 @@
 import { envelope, fail, isUuid, notFound, requireValue } from '../../shared/contracts.js';
-import { ok } from '../../mocks/core.js';
+import { ok } from '../../shared/responses.js';
 import { enqueue } from '../shared/messages.mjs';
 import { transaction } from '../shared/pg.mjs';
 import { expire, readReservation } from './repository.mjs';

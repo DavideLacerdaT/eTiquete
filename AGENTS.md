@@ -5,15 +5,14 @@ Leia `docs/contratos-etiquete.md`, `docs/desenvolvimento.md` e `docs/padroes-int
 ## Integração obrigatória
 
 - Todo microsserviço deve receber dependências por adaptadores. HTTP, Kafka e fixtures não entram diretamente nas regras de negócio.
-- Cada dependência admite `mock` e `live`, selecionados no processo por `DATA_MODE` e `<SERVICE>_MODE`. Um serviço novo precisa dos dois adaptadores e dos mesmos contratos em ambos.
+- Todos os domínios usam integração real por HTTP/Kafka e PostgreSQL. Não reintroduzir modos mock, hub nem seeds. Pagamento continua simulado por requisito explícito.
 - Não substituir falha real por sucesso mockado. Retornar erro contratual, preservar correlação e manter idempotência em retries.
-- Em execução híbrida com vários processos, todos usam o mesmo `MOCK_BASE_URL` e a mesma matriz de modos. O mock hub não aponta para si próprio.
-- Frontend real acessa somente `/api/v1` no Gateway. Mock no navegador é um modo de desenvolvimento explícito.
+- Frontend acessa somente `/api/v1` no Gateway, também durante desenvolvimento.
 - Rotas React ficam em `frontend/src/routes/`; leia `docs/frontend-gateway.md` para a relação entre telas e endpoints. Use os clientes de `frontend/src/services/`, sem `fetch` ou strings de endpoints nas telas.
 - Métodos e caminhos HTTP são registrados em `shared/http-contract.js`, compartilhado pelo Gateway, cliente e fixtures. Mantenha os exemplos estáticos e testes de compatibilidade ao adicionar operações.
 - Não acessar banco ou objeto de estado de outro domínio. Chamadas síncronas usam HTTP; comandos reais da SAGA usam Kafka.
-- Manter UUIDs, ISO UTC, camelCase, valores em centavos, máximo de dois ingressos, reserva antes do pedido e `sagaId = orderId`.
-- Atualizar as fixtures estáticas em `mocks/contracts/` pelo comando `pnpm fixtures` e adicionar verificação de contrato quando houver mudança de comportamento.
+- Manter UUIDs, ISO UTC, camelCase, valores em centavos, máximo de quatro ingressos, reserva antes do pedido e `sagaId = orderId`.
+- Atualizar as fixtures estáticas em `contracts/examples/` pelo comando `pnpm fixtures` e adicionar verificação de contrato quando houver mudança de comportamento.
 - Simuladores em memória não são persistência de produção. Implementações reais precisam de transações, Inbox/Outbox, concorrência no banco, recuperação, retry/DLQ e autenticação.
 
 ## Interface
@@ -33,7 +32,7 @@ Leia `docs/contratos-etiquete.md`, `docs/desenvolvimento.md` e `docs/padroes-int
 - Abrir JSX em várias linhas e separar seções visuais. Imports ficam no início do arquivo.
 - Componentes de layout ficam em `frontend/src/components/layout/`; etapas da compra em `components/checkout/`; seu estado e chamadas ficam em `hooks/useCheckout.js`.
 - Estilos são separados em `frontend/src/styles/`. Preservar a ordem dos imports de `styles.css` e deixar regras responsivas ao final.
-- Editar dados simulados em `mocks/fixtures/`; `mocks/fixtures.js` mantém a entrada comum. Regenerar os JSONs pelo comando `pnpm fixtures`.
+- Editar dados simulados em `tests/support/doubles/fixtures/`; `tests/support/doubles/fixtures.js` mantém a entrada comum. Regenerar os JSONs pelo comando `pnpm fixtures`.
 - Executar `pnpm format` após a edição e `pnpm format:check` para conferir o padrão. Formatação não substitui testes.
 
 ## Verificação

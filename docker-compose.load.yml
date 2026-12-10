@@ -1,0 +1,41 @@
+# Somente pelo runner, no projeto descartável etiquete-carga.
+services:
+  admissions:
+    environment:
+      ADMISSIONS_MAX_ACTIVE: 50000
+  orders:
+    environment:
+      SIMULATED_PAYMENT_OVERRIDES: 'true'
+  payments:
+    environment:
+      SIMULATED_PAYMENT_OVERRIDES: 'true'
+      SIMULATED_PAYMENT_DELAY_MS: 3000
+  nginx:
+    volumes:
+      - ./kit-avaliacao/etiquete/nginx.conf:/etc/nginx/nginx.conf:ro
+  observer:
+    image: etiquete-evaluation:local
+    build:
+      context: .
+      dockerfile: kit-avaliacao/etiquete/Dockerfile
+    environment: &evaluation-environment
+      EVALUATION_STACK: etiquete-carga
+      EVALUATION_TOKEN: local-evaluation-only
+      CATALOG_DATABASE_URL: postgresql://catalog_app:${CATALOG_PASSWORD:-local-catalog}@postgres:5432/catalog
+      RESERVATIONS_DATABASE_URL: postgresql://reservations_app:${RESERVATIONS_PASSWORD:-local-reservations}@postgres:5432/reservation
+      PAYMENTS_DATABASE_URL: postgresql://payments_app:${PAYMENTS_PASSWORD:-local-payments}@postgres:5432/payment
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-local-organizer-change-before-exposing}
+    networks: [internal]
+    depends_on:
+      gateway:
+        condition: service_healthy
+  evaluator:
+    profiles: [testing]
+    image: etiquete-evaluation:local
+    environment: *evaluation-environment
+    networks: [edge, internal]
+    volumes:
+      - ./kit-avaliacao:/app/kit-avaliacao
+    depends_on:
+      gateway:
+        condition: service_healthy

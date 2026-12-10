@@ -9,3 +9,5 @@ frontend/dist/
 .local/
 coverage/
 *.log
+kit-avaliacao/resultados/
+resultados/

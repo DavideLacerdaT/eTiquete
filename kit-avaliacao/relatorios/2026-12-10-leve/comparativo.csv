@@ -1,0 +1,5 @@
+grupo,cenario,violacoes,invariantes_violadas,requisicoes_por_s,reservar_p95_ms,pagar_p95_ms,fluxo_p95_ms,listar_p95_ms,taxa_erro,erros,rejeicoes_controladas,reservas_ok,conflitos,pagamentos_aprovados,pagamentos_recusados,assentos_vendidos,vendas_confirmadas_cliente,duracao_s
+grupo_07,corrida,0,,138.7,1324.8,1887.4,8231.9,0,0,0,0,43,4957,43,0,50,43,74.9
+grupo_07,idempotencia,0,,100.7,140.0,267.1,0,0,0,0,0,400,0,400,0,400,400,70.6
+grupo_07,expiracao,0,,18.3,194.1,0,0,14.0,0,0,0,400,0,0,0,0,0,43.9
+grupo_07,compensacao,0,,52.9,96.9,133.1,0,10.4,0,0,0,400,0,0,400,0,0,37.9

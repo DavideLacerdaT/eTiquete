@@ -1,3 +1,4 @@
+import './support/database-isolation.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import pg from 'pg';

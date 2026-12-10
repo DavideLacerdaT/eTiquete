@@ -1,3 +1,5 @@
+> Decisão histórica, substituída por [ADR 0004](0004-integracao-real.md).
+
 # ADR 0003 — Dependências alternáveis e mocks contratuais
 
 - **Status:** adotado para a base de desenvolvimento.

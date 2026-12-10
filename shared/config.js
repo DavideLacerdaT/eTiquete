@@ -1,51 +1,51 @@
-import { services, scenarios } from '../mocks/fixtures.js';
-
+import { services } from './services.js';
 export function readConfig(env = {}) {
-  const defaultMode = env.DATA_MODE || 'mock';
-
-  if (!['mock', 'live'].includes(defaultMode)) {
-    throw new Error('DATA_MODE deve ser mock ou live.');
+  for (const key of ['DATA_MODE', ...services.map((name) => name.toUpperCase() + '_MODE')]) {
+    if (env[key] && env[key] !== 'live') {
+      throw new Error(`${key}: os serviços usam somente integração real.`);
+    }
   }
-
-  if (env.MESSAGING_MODE && !['mock', 'kafka'].includes(env.MESSAGING_MODE)) {
-    throw new Error('MESSAGING_MODE deve ser mock ou kafka.');
+  if (
+    env.MOCK_BASE_URL ||
+    env.MOCK_SCENARIO ||
+    (env.MESSAGING_MODE && env.MESSAGING_MODE !== 'kafka')
+  ) {
+    throw new Error('Remova a configuração de mocks. A mensageria usa Kafka.');
   }
-
-  if (env.MOCK_SCENARIO && !scenarios.some((s) => s.id === env.MOCK_SCENARIO)) {
-    throw new Error('MOCK_SCENARIO inválido.');
-  }
-
   const dependencies = Object.fromEntries(
     services.map((name, index) => {
-      const prefix = name.toUpperCase();
-
-      const mode = env[`${prefix}_MODE`] || defaultMode;
-
-      if (!['mock', 'live'].includes(mode)) {
-        throw new Error(`${prefix}_MODE deve ser mock ou live.`);
+      const key = name.toUpperCase() + '_URL';
+      const url = (env[key] || `http://127.0.0.1:${3011 + index}`).replace(/\/+$/, '');
+      const parsed = new URL(url);
+      if (
+        !['http:', 'https:'].includes(parsed.protocol) ||
+        parsed.username ||
+        parsed.password ||
+        parsed.search ||
+        parsed.hash ||
+        parsed.pathname !== '/'
+      ) {
+        throw new Error(`${key} deve ser uma origem HTTP sem credenciais.`);
       }
-
-      const url = (env[`${prefix}_URL`] || `http://127.0.0.1:${3011 + index}`).replace(/\/+$/, '');
-
-      if (!['http:', 'https:'].includes(new URL(url).protocol)) {
-        throw new Error(`${prefix}_URL inválida.`);
-      }
-
-      return [name, { mode, url }];
+      return [name, { mode: 'live', url }];
     }),
   );
-
-  const timeoutMs = Number(env.DEPENDENCY_TIMEOUT_MS || 5000);
-
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1) {
+  const timeoutMs = Number(env.DEPENDENCY_TIMEOUT_MS || 10000);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000) {
     throw new Error('DEPENDENCY_TIMEOUT_MS inválido.');
   }
-
-  const mockBaseUrl = env.MOCK_BASE_URL?.replace(/\/+$/, '') || null;
-
-  if (mockBaseUrl && !['http:', 'https:'].includes(new URL(mockBaseUrl).protocol)) {
-    throw new Error('MOCK_BASE_URL inválida.');
+  if (
+    env.NODE_ENV === 'production' &&
+    (!env.INTERNAL_API_TOKEN ||
+      env.INTERNAL_API_TOKEN.length < 32 ||
+      (!env.SERVICE_NAME && (!env.ADMIN_API_TOKEN || env.ADMIN_API_TOKEN.length < 32)))
+  ) {
+    throw new Error('Configure INTERNAL_API_TOKEN e ADMIN_API_TOKEN com pelo menos 32 caracteres.');
   }
-
-  return { dependencies, timeoutMs, scenario: env.MOCK_SCENARIO || 'happy-path', mockBaseUrl };
+  return {
+    dependencies,
+    timeoutMs,
+    internalToken: env.INTERNAL_API_TOKEN,
+    adminToken: env.ADMIN_API_TOKEN,
+  };
 }

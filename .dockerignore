@@ -8,3 +8,5 @@ entregas
 .env.*
 !.env.example
 backups/
+kit-avaliacao/resultados/
+resultados/

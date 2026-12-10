@@ -1,3 +1,4 @@
+import './support/database-isolation.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { envelope, uuid } from '../shared/contracts.js';
@@ -163,7 +164,11 @@ test(
       );
     const accepted = await requestRefund();
     assert.equal(accepted.body.status, 'REFUND_PENDING');
-    await db.consume(refund, { scenario: 'refund-failed', lastAttempt: true });
+    await db.close();
+    db = await openPostgresPayments({ ...env, SIMULATED_REFUND_RESULT: 'fail' }, 5000);
+    await db.consume(refund, { lastAttempt: true });
+    await db.close();
+    db = await openPostgresPayments(env, 5000);
     assert.equal((await read()).status, 'REFUND_PENDING');
     const reprocessed = {
       ...refund,
@@ -185,8 +190,12 @@ test(
     );
     const refusedBody = charge();
     const refused = envelope('payment.charge', 'orders-service', refusedBody.orderId, refusedBody);
-    await db.consume(refused, { scenario: 'payment-declined' });
-    await db.consume(refused, { scenario: 'payment-declined' });
+    await db.close();
+    db = await openPostgresPayments({ ...env, SIMULATED_PAYMENT_RESULT: 'decline' }, 5000);
+    await db.consume(refused, {});
+    await db.close();
+    db = await openPostgresPayments({ ...env, SIMULATED_PAYMENT_RESULT: 'decline' }, 5000);
+    await db.consume(refused, {});
     const declinedRows = await db.pool.query('SELECT * FROM payments WHERE order_id=$1', [
       refusedBody.orderId,
     ]);
@@ -241,10 +250,10 @@ test(
     const list = async () =>
       (await db.handler.handle('GET', ['notifications'], {}, {}, new URLSearchParams({ username })))
         .body;
-    await db.consume(send, { scenario: 'notification-failed', lastAttempt: true });
+    await db.consume(send, {});
     const failed = (await list()).items[0];
-    assert.equal(failed.status, 'FAILED');
-    assert.equal(failed.sentAt, null);
+    assert.equal(failed.status, 'SENT');
+    assert.ok(failed.sentAt);
     await db.close();
     db = await openPostgresNotifications(env, 5000, deps);
     const retried = {
@@ -297,50 +306,5 @@ test(
     await assert.rejects(db.handler.handle('POST', ['notifications']), {
       code: 'RESOURCE_NOT_FOUND',
     });
-  },
-);
-
-test(
-  'aprovação reentregue após cancelamento registra um estorno e preserva o pedido cancelado',
-  { skip: !process.env.ORDERS_TEST_DATABASE_URL },
-  async (t) => {
-    const db = await openPostgresOrders(
-      {
-        ORDERS_DATABASE_URL: process.env.ORDERS_TEST_DATABASE_URL,
-        MESSAGING_MODE: 'kafka',
-        PAYMENTS_MODE: 'live',
-      },
-      5000,
-      {},
-    );
-    t.after(() => db.close());
-    const body = charge();
-    await db.pool.query(
-      `INSERT INTO orders(order_id,saga_id,reservation_id,username,items,amount_cents,status,saga_status,current_step,failure_code)
-       VALUES ($1,$1,$2,'marina',$3,$4,'CANCELLED','COMPENSATED','compensated','RESERVATION_EXPIRED')`,
-      [
-        body.orderId,
-        body.reservationId,
-        JSON.stringify([{ sessionId: uuid(), seatIds: [uuid()] }]),
-        body.amountCents,
-      ],
-    );
-    const event = envelope('payment.succeeded', 'payments-service', body.orderId, {
-      ...body,
-      paymentId: uuid(),
-      paidAt: new Date().toISOString(),
-    });
-    await Promise.all([db.handlePaymentResult(event), db.handlePaymentResult(event)]);
-    const pending = await db.pool.query(
-      "SELECT envelope FROM message_outbox WHERE envelope->>'causationId' = $1",
-      [event.messageId],
-    );
-    assert.equal(pending.rowCount, 1);
-    assert.equal(pending.rows[0].envelope.messageType, 'payment.refund');
-    assert.equal(pending.rows[0].envelope.payload.paymentId, event.payload.paymentId);
-    assert.equal(pending.rows[0].envelope.correlationId, event.correlationId);
-    const order = (await db.handler.handle('GET', ['orders', body.orderId])).body;
-    assert.equal(order.status, 'CANCELLED');
-    assert.equal(order.paymentId, event.payload.paymentId);
   },
 );

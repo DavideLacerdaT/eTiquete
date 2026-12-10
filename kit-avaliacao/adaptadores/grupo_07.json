@@ -1,0 +1,59 @@
+{
+  "grupo": "grupo_07",
+  "descricao": "eTiquete HTTP + PostgreSQL + Kafka; compra com admissão, reserva e pedido.",
+  "base_url": "http://nginx",
+  "verification_url": "http://observer:8090",
+  "cabecalhos": {},
+  "cabecalhos_teste": {
+    "X-Chave-Teste": "local-evaluation-only"
+  },
+  "cabecalho_idempotencia": "Idempotency-Key",
+  "timeout_requisicao": "30s",
+  "rotas": {
+    "listar_assentos": {
+      "metodo": "GET",
+      "caminho": "/api/v1/sessions/{sessionId}/seats?section={setor}",
+      "campo_lista": "seats",
+      "campo_id": "seatId",
+      "campo_status": "status",
+      "valores_disponivel": ["AVAILABLE"]
+    },
+    "reservar": {
+      "metodo": "POST",
+      "caminho": "/api/v1/reservations",
+      "corpo": {
+        "username": "{username}",
+        "items": "{items}",
+        "expiresInSeconds": 20
+      },
+      "campo_reserva_id": "reservationId",
+      "codigos_sucesso": [200, 201],
+      "codigos_conflito": [409]
+    },
+    "pagar": {
+      "metodo": "POST",
+      "caminho": "/api/v1/orders",
+      "corpo": {
+        "reservationId": "{reservationId}",
+        "username": "{username}",
+        "items": "{items}",
+        "paymentMethod": "SIMULATED",
+        "paymentSimulation": "{paymentSimulation}"
+      },
+      "codigos_sucesso": [],
+      "codigos_pendente": [202],
+      "codigos_recusa": [402, 409, 410]
+    },
+    "consultar": {
+      "metodo": "GET",
+      "caminho": "/api/v1/orders/{orderId}",
+      "campo_status": "status",
+      "valores_status": {
+        "confirmada": ["CONFIRMED"],
+        "recusada": ["CANCELLED"],
+        "expirada": []
+      }
+    }
+  },
+  "pendencias_do_grupo": []
+}

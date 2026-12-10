@@ -26,8 +26,7 @@ export async function transaction(pool, action) {
   }
 }
 
-// Template Method da abertura de um serviço: pool, lock consultivo, schema e seed opcional.
-// O chamador informa apenas o que varia (conexão, lock, schema e seed).
+// Abertura de um serviço: pool, lock consultivo e migração aditiva do schema.
 export async function openDatabase({
   label,
   connectionString,
@@ -35,7 +34,6 @@ export async function openDatabase({
   timeoutMs,
   lockId,
   schemaUrl,
-  seed = null,
   messaging = false,
 }) {
   const pool = new pg.Pool({
@@ -55,10 +53,6 @@ export async function openDatabase({
 
       if (messaging) {
         await client.query(await readFile(new URL('./messages.sql', import.meta.url), 'utf8'));
-      }
-
-      if (seed) {
-        await seed(client);
       }
     });
   } catch (error) {

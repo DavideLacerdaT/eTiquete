@@ -1,6 +1,7 @@
 export const paths = {
   home: '/',
   events: '/eventos',
+  createEvent: '/organizador/eventos/novo',
   event: (eventId) => `/eventos/${encodeURIComponent(eventId)}`,
   checkout: (eventId) => `/eventos/${encodeURIComponent(eventId)}/checkout`,
   tickets: '/ingressos',
