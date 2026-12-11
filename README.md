@@ -94,7 +94,7 @@ O desenho inclui os contêineres da compra: Aplicação Web, API Gateway, Admiss
 
 ![C4 nível 2: compra e coordenação distribuída](docs/c4/nivel-2-compra.png)
 
-Fonte: [`docs/c4/inicial/nivel-2-compra.mmd`](docs/c4/nivel-2-compra.mmd)
+Fonte: [`docs/c4/Entrega inicial/nivel-2-compra.mmd`](docs/c4/nivel-2-compra.mmd)
 
 ### Nível 2 — Vista complementar dos mesmos contêineres de aplicação
 
@@ -102,7 +102,7 @@ A vista complementar mostra a observabilidade planejada: a Equipe técnica consu
 
 ![C4 nível 2: observabilidade dos mesmos contêineres](docs/c4/nivel-2-complementar.png)
 
-Fonte: [`docs/c4/inicial/nivel-2-complementar.mmd`](docs/c4/nivel-2-complementar.mmd)
+Fonte: [`docs/c4/Entrega inicial/nivel-2-complementar.mmd`](docs/c4/nivel-2-complementar.mmd)
 
 ## Padrões arquiteturais
 
