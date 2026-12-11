@@ -84,7 +84,7 @@ Os três diagramas da entrega 2. A fonte editável é Mermaid; a figura abaixo �
 
 Cliente e Equipe técnica usam o eTIQUETE. As setas levam rótulo.
 
-![C4 nível 1: pessoas e escopo da plataforma](docs/c4/nivel-1.png)
+![C4 nível 1: pessoas e escopo da plataforma](docs/c4/inicial/nivel-1.png)
 
 Fonte: [`docs/c4/inicial/nivel-1.mmd`](docs/c4/inicial/nivel-1.mmd)
 
