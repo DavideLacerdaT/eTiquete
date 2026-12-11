@@ -1,1 +1,2 @@
 docker/postgres/production-roles.sh text eol=lf
+kit-avaliacao/verificador/verificar.py -text
