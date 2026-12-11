@@ -258,10 +258,40 @@ services:
     networks: [edge]
     logging: *logging
 
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    profiles: [monitoring]
+    restart: unless-stopped
+    ports: ['127.0.0.1:${PROMETHEUS_PORT:-9090}:9090']
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks: [internal, monitoring]
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    ports: ['127.0.0.1:${GRAFANA_PORT:-3000}:3000']
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [monitoring]
+    logging: *logging
+
 volumes:
   postgres_data:
   kafka_data:
+  prometheus_data:
+  grafana_data:
 networks:
   edge:
+  monitoring:
   internal:
     internal: true

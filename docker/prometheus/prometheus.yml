@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+  - job_name: gateway
+    static_configs:
+      - targets: ['gateway:3001']
+  - job_name: catalog
+    static_configs:
+      - targets: ['catalog:3011']
+  - job_name: admissions
+    static_configs:
+      - targets: ['admissions:3012']
+  - job_name: reservations
+    static_configs:
+      - targets: ['reservations:3013']
+  - job_name: orders
+    static_configs:
+      - targets: ['orders:3014']
+  - job_name: payments
+    static_configs:
+      - targets: ['payments:3015']
+  - job_name: notifications
+    static_configs:
+      - targets: ['notifications:3016']

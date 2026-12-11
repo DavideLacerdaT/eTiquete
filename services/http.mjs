@@ -1,10 +1,11 @@
 import http from 'node:http';
 import { errorBody, fail, isUuid, uuid } from '../shared/contracts.js';
+import httpMetrics from '../shared/http-metrics.cjs';
 
 export function createHttpServer(handler) {
   return http.createServer(
     { requestTimeout: 20000, headersTimeout: 15000 },
-    async (request, response) => {
+    httpMetrics.instrumentHttp(async (request, response) => {
       const started = performance.now();
       const correlationId = isUuid(request.headers['x-correlation-id'])
         ? request.headers['x-correlation-id']
@@ -82,6 +83,6 @@ export function createHttpServer(handler) {
 
         response.end(JSON.stringify(errorBody(error, correlationId)));
       }
-    },
+    }),
   );
 }

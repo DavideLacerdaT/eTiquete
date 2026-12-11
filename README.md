@@ -36,6 +36,8 @@ Estão no repositório e sobem no Compose ou no workflow.
 | Kafka | Barramento de mensagens para comunicação assíncrona entre os serviços da SAGA. |
 | Docker Compose | Execução e integração dos serviços e suas dependências em contêineres. |
 | GitHub Actions | Automação de verificações, testes e builds. |
+| Prometheus | Coleta de métricas HTTP do Gateway e dos seis microsserviços. |
+| Grafana | Painel de disponibilidade da coleta, tráfego, erros HTTP 5xx e latência p95. |
 
 ### Planejado
 
@@ -44,8 +46,6 @@ Não há serviço, teste ou dashboard correspondente no repositório. O Compose 
 | Tecnologia | Descrição |
 |---|---|
 | Testcontainers | Testes de integração com dependências reais em contêineres. |
-| Prometheus | Coleta e armazenamento de métricas dos serviços. |
-| Grafana | Dashboards e visualização de métricas para monitoramento. |
 
 ## Execução local
 
@@ -60,7 +60,7 @@ Abra **http://localhost:8080**. O catálogo começa vazio. Acesse **Cadastrar ev
 
 O navegador usa somente `/api/v1` no Gateway. Todos os domínios usam PostgreSQL e comunicação HTTP/Kafka, com Inbox/Outbox, retry/DLQ e idempotência. O pagamento permanece **simulado**, sem cobrança externa. As notificações são entregues na caixa de entrada da aplicação.
 
-Só o Nginx publica porta, em localhost por padrão. PostgreSQL, Kafka, Redis e os seis domínios ficam na rede privada; cada domínio tem role e banco próprios. O backend legado, hub, seeds e modos mock foram removidos da execução.
+O Nginx publica a aplicação em localhost por padrão. PostgreSQL, Kafka, Redis e os seis domínios ficam na rede privada; cada domínio tem role e banco próprios. O backend legado, hub, seeds e modos mock foram removidos da execução.
 
 Para editar React com recarga automática: Node 22.13+, pnpm 11.25, `pnpm install --frozen-lockfile` e `pnpm dev`, mantendo a stack Docker em execução.
 
@@ -75,6 +75,16 @@ Para editar React com recarga automática: Node 22.13+, pnpm 11.25, `pnpm instal
 Execute `pnpm fixtures`, `pnpm format`, `pnpm format:check`, `pnpm test` e `pnpm build`. O Compose de integração configura os testes com infraestrutura real; sem essas variáveis eles aparecem explicitamente como ignorados. Os dublês em `tests/support/` existem exclusivamente para testes e não entram nas imagens.
 
 Para parar preservando dados: `docker compose down`. Não remova volumes que queira manter. Antes de exposição pública, implementar login/autorização por comprador e HTTPS; o nome de usuário atual é apenas uma identificação acadêmica. A stack de nó único não oferece alta disponibilidade.
+
+### Monitoramento local
+
+```sh
+docker compose --profile monitoring up -d --build --wait --wait-timeout 300
+```
+
+Abra o [painel do Grafana](http://localhost:3000/d/etiquete-http) com o login local inicial `admin` / `admin`. Os [alvos do Prometheus](http://localhost:9090/targets) são coletados a cada 15 segundos. Configure portas e credenciais em `.env` com base em `.env.example`.
+
+Para rodar esta cópia junto a outra instância, escolha um nome de projeto com `-p` e defina portas livres para `NGINX_PORT`, `PROMETHEUS_PORT` e `GRAFANA_PORT`. O nome de projeto separa os contêineres, redes e volumes.
 
 ## Diagramas C4
 
@@ -98,7 +108,7 @@ Fonte: [`docs/c4/Entrega inicial/nivel-2-compra.mmd`](docs/c4/inicial/nivel-2-co
 
 ### Nível 2 — Vista complementar dos mesmos contêineres de aplicação
 
-A vista complementar mostra a observabilidade planejada: a Equipe técnica consulta o Grafana, e o Prometheus coleta `GET /metrics` do gateway, da admissão, do catálogo, da reserva, dos pedidos, do pagamento simulado e das notificações.
+A vista complementar mostra a observabilidade disponível no perfil local `monitoring`. A Equipe técnica consulta o Grafana, e o Prometheus coleta `GET /metrics` do gateway, da admissão, do catálogo, da reserva, dos pedidos, do pagamento simulado e das notificações.
 
 ![C4 nível 2: observabilidade dos mesmos contêineres](docs/c4/inicial/nivel-2-complementar.png)
 
