@@ -86,23 +86,23 @@ Cliente e Equipe técnica usam o eTIQUETE. As setas levam rótulo.
 
 ![C4 nível 1: pessoas e escopo da plataforma](docs/c4/nivel-1.png)
 
-Fonte: [`docs/c4/nivel-1.mmd`](docs/c4/nivel-1.mmd)
+Fonte: [`docs/c4/inicial/nivel-1.mmd`](docs/c4/inicial/nivel-1.mmd)
 
 ### Nível 2 — Vista principal da compra e coordenação distribuída
 
 O desenho inclui os contêineres da compra: Aplicação Web, API Gateway, Admissão, Catálogo de Eventos, Reserva de Assentos, Pedidos / SAGA, Pagamento simulado e Notificações, cada um com o próprio PostgreSQL. O barramento Kafka leva reserva, orquestração da SAGA, cobrança e confirmação. O Redis atende ao cache do Catálogo ; seu uso na fila de espera está planejado.
 
-![C4 nível 2: compra e coordenação distribuída](docs/c4/nivel-2-compra.png)
+![C4 nível 2: compra e coordenação distribuída](docs/c4/inicial/nivel-2-compra.png)
 
-Fonte: [`docs/c4/Entrega inicial/nivel-2-compra.mmd`](docs/c4/nivel-2-compra.mmd)
+Fonte: [`docs/c4/Entrega inicial/nivel-2-compra.mmd`](docs/c4/inicial/nivel-2-compra.mmd)
 
 ### Nível 2 — Vista complementar dos mesmos contêineres de aplicação
 
 A vista complementar mostra a observabilidade planejada: a Equipe técnica consulta o Grafana, e o Prometheus coleta `GET /metrics` do gateway, da admissão, do catálogo, da reserva, dos pedidos, do pagamento simulado e das notificações.
 
-![C4 nível 2: observabilidade dos mesmos contêineres](docs/c4/nivel-2-complementar.png)
+![C4 nível 2: observabilidade dos mesmos contêineres](docs/c4/inicial/nivel-2-complementar.png)
 
-Fonte: [`docs/c4/Entrega inicial/nivel-2-complementar.mmd`](docs/c4/nivel-2-complementar.mmd)
+Fonte: [`docs/c4/Entrega inicial/nivel-2-complementar.mmd`](docs/c4/inicial/nivel-2-complementar.mmd)
 
 ## Padrões arquiteturais
 
