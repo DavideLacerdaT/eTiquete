@@ -1,8 +1,7 @@
 # CI de todos os PRs e publicação de produção a partir da main.
 #
 # test     -> formatação, scripts, Compose, build do frontend e testes com PostgreSQL e Kafka
-# images   -> build linux/amd64 com cache; na main, push no GHCR por SHA e smoke test das
-#             imagens publicadas com o Compose de produção
+# images   -> build linux/amd64 e smoke test; push no GHCR na main se o teste de carga passar
 # release  -> somente na main e após tudo passar: GitHub Release com manifest.json e o pacote
 #             do Compose. A EC2 consulta essa release (polling) e implanta.
 #
@@ -25,7 +24,6 @@ concurrency:
 
 env:
   IMAGE_PREFIX: ghcr.io/davidelacerdat/etiquete
-  PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
 defaults:
   run:
@@ -106,6 +104,22 @@ jobs:
         env:
           EVALUATION_CI_CAPACITY: 'true'
         run: node kit-avaliacao/etiquete/run.mjs leve
+      - name: Mostrar resultados no resumo do GitHub
+        if: always()
+        run: |
+          shopt -s nullglob
+          {
+            echo '### Venda concorrente — resultados por cenário'
+            for report in kit-avaliacao/resultados/*/aceite.json; do
+              jq -r '.[] | "- **\(.scenario)**: \(if .passed then "aprovado" else (.failures | join("; ")) end)"' "$report"
+            done
+            for report in kit-avaliacao/resultados/*/falha.json; do
+              jq -r '"- Execução interrompida: \(.message)"' "$report"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          for report in kit-avaliacao/resultados/*/aceite.json; do
+            jq -r '.[] | select(.passed | not) | "::error title=Venda concorrente (\(.scenario))::\(.failures | join("; "))"' "$report"
+          done
       - name: Guardar resultados e diagnósticos
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -120,6 +134,9 @@ jobs:
   images:
     name: Imagens linux/amd64
     needs: [test, load]
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
+    env:
+      PUBLISH: ${{ needs.load.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -242,8 +259,8 @@ jobs:
 
   release:
     name: Publicar release de produção
-    needs: images
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [images, load]
+    if: needs.load.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
