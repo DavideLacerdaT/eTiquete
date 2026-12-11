@@ -44,8 +44,10 @@ Não há serviço, teste ou dashboard correspondente no repositório. O Compose 
 | Tecnologia | Descrição |
 |---|---|
 | Testcontainers | Testes de integração com dependências reais em contêineres. |
-| Prometheus | Coleta e armazenamento de métricas dos serviços. |
-| Grafana | Dashboards e visualização de métricas para monitoramento. |
+
+### Monitoramento
+
+A integração de Prometheus e Grafana está na branch [`feat/monitoramento-atualizado`](https://github.com/DavideLacerdaT/eTiquete/tree/feat/monitoramento-atualizado#monitoramento-local). Nessa branch, o perfil `monitoring` ativa a coleta de métricas HTTP e o painel provisionado.
 
 ## Execução local
 
